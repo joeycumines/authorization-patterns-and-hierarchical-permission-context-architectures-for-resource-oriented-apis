@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Display::fmt (Diagnostic ConflictingResource (Place "a" [])) []
+= (pair (Ok unit) ["a" ": " "files define a referenced resource type differently"])

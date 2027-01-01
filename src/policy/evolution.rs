@@ -216,7 +216,7 @@ fn resources(catalog: Option<&Catalog>) -> &[Resource] {
     }
 }
 
-fn same_text(left: &Option<String>, right: &Option<String>) -> bool {
+pub(super) fn same_text(left: &Option<String>, right: &Option<String>) -> bool {
     match (left, right) {
         (Some(left), Some(right)) => *left == *right,
         (None, None) => true,

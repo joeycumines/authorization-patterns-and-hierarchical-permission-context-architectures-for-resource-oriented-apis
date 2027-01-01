@@ -19,6 +19,7 @@ structure BeforeEffects (a : server.Authority) (cost : Nat) (p : Pending) : Prop
   order : p.verdicts.val = []
   alerts : p.alerts.val.length ≤ AlertMax
   parents : KnownParents p.parents
+  opened : Opened p
 
 theorem BeforeEffects.fits {a cost p} (h : BeforeEffects a cost p) (small : cost ≤ TaskMax) :
     p.alerts.val.length + p.tasks.val.length < UScalarTy.Usize.size := by
@@ -50,7 +51,7 @@ theorem BeforeEffects.slot {a cost p} (h : BeforeEffects a cost p) (e : server.E
   ⟨h.queue,rfl,h.statuses,h.order,h.alerts,h.parents⟩
 
 theorem OneSlot.held {a v w p q} (h : OneSlot a v p) (add : Held a 0 w p q) : OneSlot a w q := by
-  obtain ⟨queue,count,same⟩ := add
+  obtain ⟨queue,count,_,same⟩ := add
   have effects := count.trans h.effects
   rw [same]
   exact ⟨queue,effects,h.statuses,h.order,h.alerts,h.parents⟩
@@ -156,11 +157,11 @@ theorem singular {a cost p} (base : BeforeEffects a cost p)
       refine known test (pick_iff iff (fun _ => known (nameClone _) (known (base.push _) (ret rfl)))
         (fun _ => ?_))
       refine known (proposed _ _) (known (base.push _) ?_)
-      refine bind_fact (membership (Sole p (Proposed n p.kind)) m n lead diag space) (fun state placed => ?_)
+      refine bind_fact (membership (Sole p (Proposed n p.kind)) m n lead diag space base.opened) (fun state placed => ?_)
       have kept := placed.keeps (a := a) (slots := 0) (cost := cost) base.queue
       have count := kept.1.size
       exact known rfl (destination state s.store.catalog m (.Concrete n) _ _ none size inputs
-        (by rw [kept.2];exact Nat.zero_lt_succ _) (by omega))
+        (by rw [kept.2.1];exact Nat.zero_lt_succ _) (by omega))
     case Wildcard pat =>
       dsimp only
       rw [pick_or]

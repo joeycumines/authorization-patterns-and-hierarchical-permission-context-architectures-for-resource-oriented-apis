@@ -313,6 +313,7 @@ def check(out):
         "authz::policy::document::Role": (48, 8),
         "authz::policy::document::Assignment": (168, 8),
         "authz::policy::Grant": (136, 8), "authz::policy::Rule": (112, 8),
+        "authz::policy::ScopedCeiling": (72, 8),
     }
     types = local(crate, "type_decls")
     for tid, decl in types.items():

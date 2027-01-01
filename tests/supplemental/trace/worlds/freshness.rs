@@ -78,6 +78,10 @@ fn add(
         let token = choices.pick(&["v1:a:1:0", "opaque", ""]);
         let made = session.call("freshness::Source::current", [text(token)]);
         assert_eq!(made.args("Ok").is_some(), !token.is_empty());
+        if let Some(slot) = made.slot() {
+            let named = session.call("freshness::Source::revision", [Val::Slot(slot)]);
+            assert_eq!(named, con("none", []), "no revision was named");
+        }
         return Some(Replica {
             slot: made.slot()?,
             at: None,
@@ -135,6 +139,10 @@ fn add(
         source.args("Ok").is_some(),
         (epoch..=LAST).contains(&current)
     );
+    if let Some(slot) = source.slot() {
+        let named = session.call("freshness::Source::revision", [Val::Slot(slot)]);
+        assert_eq!(named, con("some", [made.clone()]), "it is another revision");
+    }
     let state = if current > epoch {
         ReplicaState::Retired
     } else {

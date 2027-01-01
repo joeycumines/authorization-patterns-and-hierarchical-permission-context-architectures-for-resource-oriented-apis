@@ -165,7 +165,7 @@ def CheckAssignment (p : Policy) (c : descriptor.Catalog) (a : Assignment) (dire
   Pick ((Receiver a.recipient).bytes.val = []) (Reject .InvalidSubject) <|
   Pick (direct = true ∧ a.grant.private = true) (Reject .InvalidPrivacy) <|
   Then (GrantCheck c p a.grant direct true) fun _ =>
-  Then (Expansion.Meaning p a.grant .Unrestricted c ⟨0,by decide⟩) fun rule =>
+  Then (Expansion.Meaning p p.ceilings.val a.grant .Unrestricted c ⟨0,by decide⟩) fun rule =>
     AssignmentPrivacy p c a direct rule.keys
 
 theorem assignment_check {p} (valid : ScopeNames p) {c} (fit : Authoring.ServiceBound c)
@@ -185,7 +185,7 @@ theorem assignment_check {p} (valid : ScopeNames p) {c} (fit : Authoring.Service
       refine SchemaRules.becomes (ite_eq_right Bool.false_ne_true) ?_
   all_goals
     exact tries (check_grant fit p a.grant strings _ true) (fun _ _ =>
-      tries (expand_gives p c a.grant _ _) (fun _ _ =>
+      tries (expand_gives p p.ceilings c a.grant _ _) (fun _ _ =>
         assignment_privacy valid c a scope _ _) (fun _ => ⟨_,rfl,rfl⟩)) (fun _ => ⟨_,rfl,rfl⟩)
 
 #print axioms assignment_check

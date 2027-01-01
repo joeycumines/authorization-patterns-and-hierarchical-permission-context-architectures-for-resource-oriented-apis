@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic InvalidResource (Place "a" []))
+= (Diagnostic InvalidResource (Place "a" []))

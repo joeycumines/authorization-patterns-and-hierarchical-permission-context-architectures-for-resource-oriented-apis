@@ -1,4 +1,0 @@
-descriptor::PartialSuccess::Debug::fmt Never [false true]
-= (pair (Err unit) ["Never"])
-client::Features::Debug::fmt Core [false true]
-= (pair (Err unit) ["Core"])

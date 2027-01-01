@@ -36,7 +36,7 @@ def document (boundaries : Slice policy.document.Boundary) (rules : Slice policy
   ⟨nil,rules,nil,boundaries,⟨[⟨t%"alice",company⟩,⟨t%"alice",teamC⟩],by change 2 < UScalarTy.Usize.size; decide⟩,nil,nil⟩
 def handlers : server.Handlers := ⟨nil,nil,one t%"suite.v1.WidgetService/SearchWidgets",nil,nil,nil⟩
 def seconds (n : Nat) : freshness.Timestamp := ⟨UScalar.hcast .I64 (UScalar.wrap .U64 n),⟨0,by decide⟩⟩
-def snapshot : context.Snapshot := ⟨⟨t%"t1",none⟩,seconds 2000,seconds 1500⟩
+def snapshot : context.Snapshot := ⟨⟨t%"t1",.Current none⟩,seconds 2000,seconds 1500⟩
 def rpc := t%"suite.v1.WidgetService/ListWidgets"
 
 abbrev Offered := core.result.Result client.Offer client.Unavailable

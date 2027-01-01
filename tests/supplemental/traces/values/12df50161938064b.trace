@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Display::fmt (Diagnostic InvalidReference (Place "a" [])) []
+= (pair (Ok unit) ["a" ": " "invalid permission target or resource reference"])

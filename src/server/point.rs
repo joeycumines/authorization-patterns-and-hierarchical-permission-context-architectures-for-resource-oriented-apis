@@ -2,11 +2,13 @@
 //! per-row filters and the context endpoint. No synthetic request is needed
 //! to check a key at a canonical name.
 
+use super::flow::{Pending, ReadVisibility, observable_reads, shows, visibility};
 use super::{
     Alias, Authority, Call, Evaluation, Observation, Pin, Presence, Query, QueryError, QueryOutput,
     Snapshot, Status, Step,
 };
 use crate::Name;
+use crate::descriptor::Target;
 use crate::domain::in_domain;
 use crate::policy::{self, Alert, Decision, ErrorPolicy, Preview, Rule};
 use alloc::{string::String, vec::Vec};
@@ -25,7 +27,7 @@ impl Pin<'_> {
 
     /// Enforce an RPC against this pin.
     pub fn authorize(&self, call: Call<'_>) -> Result<Step, Status> {
-        self.server.enforce(&self.authority, call, &[])
+        self.server.enforce(&self.authority, call, &[], false)
     }
 
     /// Resolve indirect prefixes before applying policy. Supply the
@@ -35,7 +37,39 @@ impl Pin<'_> {
         call: Call<'_>,
         aliases: &[Alias],
     ) -> Result<Step, Status> {
-        self.server.enforce(&self.authority, call, aliases)
+        self.server.enforce(&self.authority, call, aliases, false)
+    }
+
+    /// The same, but look up the names of the items in a batch only once the
+    /// operation is authorized (§4.3). Supply the observations for the names
+    /// of the operation, such as `parent`. If the call has items,
+    /// [`Obligation::BatchAliases`] then asks for those of the items. The
+    /// decision is the one that [`Self::authorize_with_aliases`] would make
+    /// with all of them.
+    ///
+    /// [`Obligation::BatchAliases`]: super::Obligation::BatchAliases
+    pub fn authorize_in_phases(&self, call: Call<'_>, aliases: &[Alias]) -> Result<Step, Status> {
+        self.server.enforce(&self.authority, call, aliases, true)
+    }
+
+    /// Go on with a batch that waits for [`Obligation::BatchAliases`]. Supply
+    /// only observations that were not supplied before, made at `revision`.
+    /// The storage engine reports that version. These are server faults:
+    ///
+    /// - a repeated prefix, or another revision;
+    /// - an alias that applies to a name of the operation, which was decided
+    ///   without it;
+    /// - a pin of another caller, credential, policy or deployment than the
+    ///   one that began the call.
+    ///
+    /// [`Obligation::BatchAliases`]: super::Obligation::BatchAliases
+    pub fn resolve_batch(
+        &self,
+        pending: Pending,
+        revision: &str,
+        aliases: &[Alias],
+    ) -> Result<Step, Status> {
+        pending.resolve_batch(self.server, &self.authority, revision, aliases)
     }
 
     /// Project from exactly the grants used for point and RPC decisions.
@@ -44,7 +78,7 @@ impl Pin<'_> {
         query: &Query,
         snapshot: &Snapshot,
     ) -> Result<QueryOutput, QueryError> {
-        self.server.project(&self.authority, query, snapshot, &[])
+        self.query_with_aliases(query, snapshot, &[])
     }
 
     /// Resolve, check disclosure and group the supplied query anchors.
@@ -54,8 +88,15 @@ impl Pin<'_> {
         snapshot: &Snapshot,
         aliases: &[Alias],
     ) -> Result<QueryOutput, QueryError> {
-        self.server
-            .project(&self.authority, query, snapshot, aliases)
+        self.server.project(
+            &self.authority,
+            query,
+            snapshot,
+            aliases,
+            String::new(),
+            &[],
+            snapshot.proof_expiry,
+        )
     }
 
     /// Check **one** declared permission, not an entire Get or List RPC.
@@ -101,7 +142,39 @@ impl Pin<'_> {
         }
     }
 
-    fn refusal(&self, key: &str, supplied: &str) -> Status {
+    /// Whether a Get or List that this API serves would show the caller this
+    /// resource. A method that does not declare what it requires proves
+    /// nothing. An [`Alias`] to the resource is [`Visibility::Readable`] in
+    /// the first case and [`Visibility::Hidden`] in the second.
+    ///
+    /// [`Visibility::Readable`]: super::Visibility::Readable
+    /// [`Visibility::Hidden`]: super::Visibility::Hidden
+    pub fn check_served_read(&self, target: &Name) -> ServedRead {
+        let state = Pending::judge(self.server, &self.authority);
+        let reads = observable_reads(self.server.store.catalog(), target);
+        match visibility(&state, &reads, target) {
+            ReadVisibility::Allowed => ServedRead::Readable,
+            ReadVisibility::Refused => ServedRead::Hidden,
+            ReadVisibility::Pending => {
+                let demand = state.destination_demand(&reads, target);
+                ServedRead::NeedsFacts(ReadCheck {
+                    state,
+                    reads,
+                    demand,
+                })
+            }
+        }
+    }
+
+    /// Whether the caller may be told that there is no such resource, which is
+    /// so if they could list the collection it would be in (§4.3). Otherwise
+    /// answer as for a resource that is there and refused to them.
+    pub fn may_report_missing(&self, target: &Name) -> bool {
+        self.server
+            .may_report_missing(&self.authority.rules, target)
+    }
+
+    pub(super) fn refusal(&self, key: &str, supplied: &str) -> Status {
         let mut denial = Status::denied(self.server.domain(), key, supplied);
         denial.alerts = self.authority.alerts.clone();
         denial
@@ -131,6 +204,49 @@ impl Point {
             Self::Denied(status) => status.alerts(),
             Self::NeedsFacts(read) => read.refusal.alerts(),
         }
+    }
+}
+
+/// What the reads that an API serves show of one resource.
+#[must_use]
+pub enum ServedRead {
+    Readable,
+    Hidden,
+    NeedsFacts(ReadCheck),
+}
+
+/// A consuming continuation of [`Pin::check_served_read`] that waits for the
+/// row. It may cross an async boundary.
+#[must_use]
+pub struct ReadCheck {
+    state: Pending,
+    // Each is a complete served read, never just its first key.
+    reads: Vec<Vec<(String, Target)>>,
+    demand: Demand,
+}
+
+impl ReadCheck {
+    pub fn demand(&self) -> &Demand {
+        &self.demand
+    }
+    pub fn revision(&self) -> &str {
+        self.state.revision()
+    }
+
+    /// A row that is absent is hidden. A mismatched observation is a host
+    /// fault.
+    pub fn finish(self, observation: Observation) -> Result<ServedRead, Status> {
+        if observation.revision.as_str() != self.state.revision()
+            || self.demand.target != observation.name
+        {
+            return Err(self.state.fault());
+        }
+        if let Presence::Member(facts) = &observation.row
+            && shows(&self.state, &self.reads, &observation.name, facts)
+        {
+            return Ok(ServedRead::Readable);
+        }
+        Ok(ServedRead::Hidden)
     }
 }
 

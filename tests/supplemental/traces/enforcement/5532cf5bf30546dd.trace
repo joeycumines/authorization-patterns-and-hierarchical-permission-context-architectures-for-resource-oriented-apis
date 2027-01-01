@@ -1,0 +1,62 @@
+descriptor::Catalog::interpret (cat @"prelude.pb" "\x0a\xb0\x07\x0a\x09gen.proto\x12\x06gen.v1\x1a\x1aauthz/v1/annotations.proto\x1a\x1bauthz/v1/field_guards.proto\x1a\x19google/api/resource.proto\x1a#google/longrunning/operations.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\"\xa8\x01\x0a\x06Widget\x12\x0e\x0a\x04name\x18\x01 \x01(\x09B\x00\x12\x0f\x0a\x05title\x18\x02 \x01(\x09B\x00\x12 \x0a\x06detail\x18\x03 \x01(\x0b2\x0e.gen.v1.DetailB\x00:[\xeaAX\x0a\x12gen.example/Widget\x121companies/{company}/teams/{team}/widgets/{widget}*\x07widgets2\x06widget\"\xac\x01\x0a\x04Part\x12\x0e\x0a\x04name\x18\x01 \x01(\x09B\x00\x12\x0f\x0a\x05title\x18\x02 \x01(\x09B\x00\x12 \x0a\x06detail\x18\x03 \x01(\x0b2\x0e.gen.v1.DetailB\x00:a\xeaA^\x0a\x10gen.example/Part\x12 companies/{company}/parts/{part}\x12\x1bthings/{thing}/parts/{part}*\x05parts2\x04part\"\x8f\x01\x0a\x04Team\x12\x0e\x0a\x04name\x18\x01 \x01(\x09B\x00\x12\x0f\x0a\x05title\x18\x02 \x01(\x09B\x00\x12 \x0a\x06detail\x18\x03 \x01(\x0b2\x0e.gen.v1.DetailB\x00:D\xeaAA\x0a\x10gen.example/Team\x12 companies/{company}/teams/{team}*\x05teams2\x04team\"9\x0a\x10GetWidgetRequest\x12%\x0a\x04name\x18\x01 \x01(\x09B\x17\xfaA\x14\x0a\x12gen.example/Widget\"'\x0a\x06Detail\x12\x1d\x0a\x04note\x18\x01 \x01(\x09B\x0f\xda\xf3\x18\x0b\x08\x01\x12\x07setNote\"\x07\x0a\x05Plain\"%\x0a\x08Progress\x12\x19\x0a\x0ffailed_requests\x18\x01 \x01(\x05B\x002[\x0a\x07Service\x12=\x0a\x09GetWidget\x12\x18.gen.v1.GetWidgetRequest\x1a\x0e.gen.v1.Widget\"\x06\xca\xf3\x18\x02\x0a\x00\x1a\x11\xd2\xf3\x18\x0d\x0a\x0bgen.exampleb\x06proto3") "gen.v1.Service"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector (Exact "gen.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "gen.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Admin))])))] [] [] [] [(ScopedCeiling (Name "" []) Unrestricted) (ScopedCeiling (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) (Restricted []))] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Server::domain #2
+= "gen.example"
+server::Server::descriptor_etag #2
+= "\"c824d1c3d5e32130ac13512408c0712a8dc08c8e0fcbce970c5620a2946b5cfd\""
+server::Server::manifest #2
+= (some "{\"schemaVersion\":1,\"descriptorEtag\":\"\\\"c824d1c3d5e32130ac13512408c0712a8dc08c8e0fcbce970c5620a2946b5cfd\\\"\",\"service\":\"gen.v1.Service\",\"apiService\":\"gen.example\",\"enabledExtensions\":[],\"resources\":[{\"type\":\"gen.example/Widget\",\"plural\":\"widgets\",\"patterns\":[\"companies/{company}/teams/{team}/widgets/{widget}\"]},{\"type\":\"gen.example/Part\",\"plural\":\"parts\",\"patterns\":[\"companies/{company}/parts/{part}\",\"things/{thing}/parts/{part}\"]},{\"type\":\"gen.example/Team\",\"plural\":\"teams\",\"patterns\":[\"companies/{company}/teams/{team}\"]}],\"keys\":[{\"key\":\"widgets.get\",\"resourceType\":\"gen.example/Widget\",\"operation\":\"get\",\"accessClass\":\"READ\",\"explicitGrantOnly\":false,\"patterns\":[\"companies/{company}/teams/{team}/widgets/{widget}\"]}],\"methods\":[{\"rpc\":\"gen.v1.Service/GetWidget\",\"input\":\"gen.v1.GetWidgetRequest\",\"disposition\":\"REQUIREMENTS\",\"effect\":\"READ_ONLY\",\"serverStreaming\":false,\"requirements\":[{\"key\":\"widgets.get\",\"binding\":{\"target\":{\"resource\":\"name\"},\"patterns\":[\"companies/{company}/teams/{team}/widgets/{widget}\"],\"perItem\":false,\"wildcardVariables\":[]}}],\"address\":{\"operation\":\"GET\",\"resourceType\":\"gen.example/Widget\",\"binding\":{\"target\":{\"resource\":\"name\"},\"patterns\":[\"companies/{company}/teams/{team}/widgets/{widget}\"],\"perItem\":false,\"wildcardVariables\":[]}}}],\"messages\":[{\"name\":\"gen.v1.GetWidgetRequest\",\"mapEntry\":false,\"fields\":[{\"name\":\"name\",\"jsonName\":\"name\",\"kind\":\"STRING\",\"repeated\":false,\"explicit\":false}]}],\"enums\":[]}")
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+server::Caller::with_grants (server::Caller::new (CallerIdentity "alice" "alice/s1")) (Supplement [(policy::Grant::permit (Name "" []) (Roles ["viewer"])) (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "gen.example/Widget") (Class Read))]))])
+= #4
+server::Server::authorize #2 #3 (Call "gen.v1.Service/GetWidget" Protobuf "\x0a\x1ecompanies/A/teams/B/widgets/w1")
+= (Err (new #5 (Status PermissionDenied "Permission 'widgets.get' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist)." "PERMISSION_DENIED" "gen.example" "widgets.get" "companies/A/teams/B/widgets/w1" [] [])))
+server::Status::Clone::clone #5
+= (new #6 (Status PermissionDenied "Permission 'widgets.get' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist)." "PERMISSION_DENIED" "gen.example" "widgets.get" "companies/A/teams/B/widgets/w1" [] []))
+server::Status::Debug::fmt #5 []
+= (pair (Ok unit) ["PermissionDenied"])
+server::Status::Display::fmt #5 []
+= (pair (Ok unit) ["Permission 'widgets.get' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist)."])
+server::Server::authorize #2 #3 (Call "gen.v1.Service/GetWidget" Protobuf "\x0a\x00")
+= (Err (new #7 (Status PermissionDenied "Permission 'widgets.get' denied (or the resource might not exist)." "PERMISSION_DENIED" "gen.example" "widgets.get" "" [] [])))
+server::Status::Clone::clone #7
+= (new #8 (Status PermissionDenied "Permission 'widgets.get' denied (or the resource might not exist)." "PERMISSION_DENIED" "gen.example" "widgets.get" "" [] []))
+server::Status::Debug::fmt #7 []
+= (pair (Ok unit) ["PermissionDenied"])
+server::Status::Display::fmt #7 []
+= (pair (Ok unit) ["Permission 'widgets.get' denied (or the resource might not exist)."])
+server::Server::authorize #2 #3 (Call "gen.v1.Service/GetWidget" Protobuf "\x0a\x1ecompanies/A/teams/B/widgets/w1")
+= (Err (new #9 (Status PermissionDenied "Permission 'widgets.get' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist)." "PERMISSION_DENIED" "gen.example" "widgets.get" "companies/A/teams/B/widgets/w1" [] [])))
+server::Status::Clone::clone #9
+= (new #10 (Status PermissionDenied "Permission 'widgets.get' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist)." "PERMISSION_DENIED" "gen.example" "widgets.get" "companies/A/teams/B/widgets/w1" [] []))
+server::Status::Debug::fmt #9 []
+= (pair (Ok unit) ["PermissionDenied"])
+server::Status::Display::fmt #9 []
+= (pair (Ok unit) ["Permission 'widgets.get' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist)."])
+server::Server::authorize #2 #3 (Call "gen.v1.Service/GetWidget" Protobuf "\x0a\x1ecompanies/A/teams/B/widgets/w1")
+= (Err (new #11 (Status PermissionDenied "Permission 'widgets.get' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist)." "PERMISSION_DENIED" "gen.example" "widgets.get" "companies/A/teams/B/widgets/w1" [] [])))
+server::Status::Clone::clone #11
+= (new #12 (Status PermissionDenied "Permission 'widgets.get' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist)." "PERMISSION_DENIED" "gen.example" "widgets.get" "companies/A/teams/B/widgets/w1" [] []))
+server::Status::Debug::fmt #11 []
+= (pair (Ok unit) ["PermissionDenied"])
+server::Status::Display::fmt #11 []
+= (pair (Ok unit) ["Permission 'widgets.get' denied on resource 'companies/A/teams/B/widgets/w1' (or it might not exist)."])
+server::Server::authorize #2 #4 (Call "gen.v1.Service/GetWidget" Protobuf "\x0a\x1ecompanies/A/teams/B/widgets/w1")
+= (Err (new #13 (Status ServerFault "Authorization unavailable." "AUTHORIZATION_ERROR" "gen.example" "" "" [(Alert BroaderThanCeiling "widgets.get" (Name "" []))] [])))
+server::Status::Clone::clone #13
+= (new #14 (Status ServerFault "Authorization unavailable." "AUTHORIZATION_ERROR" "gen.example" "" "" [(Alert BroaderThanCeiling "widgets.get" (Name "" []))] []))
+server::Status::Debug::fmt #13 [false]
+= (pair (Err unit) ["ServerFault"])
+server::Status::Display::fmt #13 [false]
+= (pair (Err unit) ["Authorization unavailable."])
+policy::Alert::Clone::clone (at (server::Status::alerts #13) 0)
+= (Alert BroaderThanCeiling "widgets.get" (Name "" []))
+policy::Alert::Debug::fmt (at (server::Status::alerts #13) 0) [false]
+= (pair (Err unit) ["BroaderThanCeiling"])
+policy::Alert::Display::fmt (at (server::Status::alerts #13) 0) [false]
+= (pair (Err unit) ["a permit crosses a narrower descendant ceiling"])

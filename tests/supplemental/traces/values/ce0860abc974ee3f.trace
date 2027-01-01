@@ -1,0 +1,4 @@
+server::Handlers::none
+= (Handlers [] [] [] [] [] [])
+descriptor::register::diagnose::Place::PartialEq::eq (Place "a" []) (Place "a" [])
+= true

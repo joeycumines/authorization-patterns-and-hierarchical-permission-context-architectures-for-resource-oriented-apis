@@ -1,0 +1,2 @@
+client::ClientError::Display::fmt NoService []
+= (pair (Ok unit) ["catalog has no logical API service"])

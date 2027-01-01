@@ -1,6 +1,0 @@
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-policy::Limit::Clone::clone (Limit (Exact "a") Execute)
-= (Limit (Exact "a") Execute)

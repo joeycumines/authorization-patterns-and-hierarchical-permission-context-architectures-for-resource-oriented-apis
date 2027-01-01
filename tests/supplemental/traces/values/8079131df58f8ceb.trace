@@ -1,0 +1,2 @@
+server::Status::aborted "a"
+= (new #0 (Status Aborted "Operation aborted." "ABORTED" "a" "" "" [] []))

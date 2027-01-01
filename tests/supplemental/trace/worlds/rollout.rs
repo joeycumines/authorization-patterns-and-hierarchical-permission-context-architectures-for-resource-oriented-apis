@@ -223,18 +223,23 @@ impl<'a> World<'a> {
         let reply = self.replies.remove(at);
         let peer = &mut self.clients[reply.client];
         let client = Val::Update(peer.slot);
+        let ticket = Val::Slot(reply.ticket);
+        let raw = reply.body.clone().filter(|_| choices.rarely(2));
         let response = reply.body.and_then(|body| {
             let name = format!("context::Response::decode_{}", form(reply.encoding));
             let read = session.call(&name, [Val::Bytes(body)]);
             read.args("Ok").map(|read| read[0].clone())
         });
-        let ticket = Val::Slot(reply.ticket);
-        let receipt = match response {
-            Some(response) => {
-                let now = val(deadline(50));
+        let now = val(deadline(50));
+        let receipt = match (response, raw) {
+            (_, Some(body)) => {
+                let raw = con("RawBytes", [val(reply.encoding), Val::Bytes(body)]);
+                session.call("client::Client::finish", [client, ticket, raw, now])
+            }
+            (Some(response), None) => {
                 session.call("client::Client::receive", [client, ticket, response, now])
             }
-            None => session.call("client::Client::receive_malformed", [client, ticket]),
+            (None, None) => session.call("client::Client::receive_malformed", [client, ticket]),
         };
         let Val::Con(kind, _) = &receipt else {
             panic!("a receipt is a variant")

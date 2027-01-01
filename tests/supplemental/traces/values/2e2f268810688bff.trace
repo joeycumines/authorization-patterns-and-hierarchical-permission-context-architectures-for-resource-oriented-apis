@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic MissingService (Place "a" []))
+= (Diagnostic MissingService (Place "a" []))

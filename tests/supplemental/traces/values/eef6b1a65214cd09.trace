@@ -1,0 +1,4 @@
+policy::Decision::Clone::clone Deny
+= Deny
+descriptor::Disposition::Clone::clone Undeclared
+= Undeclared

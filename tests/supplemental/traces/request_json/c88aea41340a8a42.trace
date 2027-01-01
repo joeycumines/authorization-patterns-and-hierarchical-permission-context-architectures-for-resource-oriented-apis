@@ -1,0 +1,26 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Direct
+= (Ok #1)
+server::Server::register #1 (Handlers [] ["operation_creator_recheck"] ["widgets.v1.WidgetService/SearchWidgets"] [] ["widgets.v1.WidgetService/BatchUpdateWidgets"] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+request::Call::proto_json "widgets.v1.WidgetService/ExportAuditLog" "{\"filter\":\"x\"}"
+= (Call "widgets.v1.WidgetService/ExportAuditLog" ProtoJson "{\"filter\":\"x\"}")
+request::Call::Clone::clone (Call "widgets.v1.WidgetService/ExportAuditLog" ProtoJson "{\"filter\":\"x\"}")
+= (Call "widgets.v1.WidgetService/ExportAuditLog" ProtoJson "{\"filter\":\"x\"}")
+request::Call::to_encoded (Call "widgets.v1.WidgetService/ExportAuditLog" ProtoJson "{\"filter\":\"x\"}")
+= (EncodedCall "widgets.v1.WidgetService/ExportAuditLog" ProtoJson "{\"filter\":\"x\"}")
+request::EncodedCall::Clone::clone (EncodedCall "widgets.v1.WidgetService/ExportAuditLog" ProtoJson "{\"filter\":\"x\"}")
+= (EncodedCall "widgets.v1.WidgetService/ExportAuditLog" ProtoJson "{\"filter\":\"x\"}")
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "widgets.v1.WidgetService/ExportAuditLog" ProtoJson "{\"filter\":\"x\"}")
+= (Ok (Ready (new #4 (Ready [(Write (Name "" []))] [] [] (some (Plan [(Check (Permission "service.exportAuditLog" "widgets.example/service" "exportAuditLog" Admin false) Root (Concrete (Name "" [])) "" "service.exportAuditLog" false)] none [] 0 false false none)) [] none))))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "widgets.v1.WidgetService/ExportAuditLog" ProtoJson "{\x09\x0d \"\\u0066ilter\":\"x\"}")
+= (Ok (Ready (new #5 (Ready [(Write (Name "" []))] [] [] (some (Plan [(Check (Permission "service.exportAuditLog" "widgets.example/service" "exportAuditLog" Admin false) Root (Concrete (Name "" [])) "" "service.exportAuditLog" false)] none [] 0 false false none)) [] none))))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "widgets.v1.WidgetService/ExportAuditLog" ProtoJson "\x00\"filter\":\"x\"}")
+= (Err (new #6 (Status PermissionDenied "Permission 'service.exportAuditLog' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "service.exportAuditLog" "" [] [])))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "widgets.v1.WidgetService/ExportAuditLog" ProtoJson "\x00\"filter\":\"x\"}")
+= (Err (new #7 (Status PermissionDenied "Permission 'service.exportAuditLog' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "service.exportAuditLog" "" [] [])))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "widgets.v1.WidgetService/ExportAuditLog" ProtoJson "\x00\"filter\":\"x\"}")
+= (Err (new #8 (Status PermissionDenied "Permission 'service.exportAuditLog' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "service.exportAuditLog" "" [] [])))

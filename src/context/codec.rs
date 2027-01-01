@@ -846,7 +846,7 @@ fn push_four_digits(out: &mut Vec<u8>, value: i64) {
     push_digit(out, value % 10);
 }
 
-fn push_i32_decimal(out: &mut Vec<u8>, value: i32) {
+pub(crate) fn push_i32_decimal(out: &mut Vec<u8>, value: i32) {
     let mut mag: u64 = if value < 0 {
         out.push(b'-');
         (0i64 - value as i64) as u64

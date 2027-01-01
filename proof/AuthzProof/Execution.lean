@@ -32,7 +32,8 @@ theorem checked_immediate {s caller} (ready : Serving s) (inv : Invocation s cal
         Intercept ValidMappings bind Prepare s a call (alloc.vec.Vec.new _)) := by
   refine immediate ready inv call ?_
   rintro a ⟨⟨_ | _,_⟩,resolution,eq⟩
-  · cases eq
+  · obtain ⟨_,_,eq⟩ := eq
+    cases eq
     exact h.routing ready (resolution_fits ready inv resolution)
   cases eq
 

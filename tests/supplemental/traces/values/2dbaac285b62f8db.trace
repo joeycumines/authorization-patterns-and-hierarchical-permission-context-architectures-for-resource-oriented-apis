@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Display::fmt (Diagnostic InvalidServiceName (Place "a" [])) []
+= (pair (Ok unit) ["a" ": " "missing, conflicting or invalid logical API service"])

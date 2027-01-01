@@ -1,4 +1,0 @@
-policy::document::Role::new "a" []
-= (Role "a" [])
-alias::Visibility::Clone::clone OwnResource
-= OwnResource

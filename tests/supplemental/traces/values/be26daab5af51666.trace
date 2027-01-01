@@ -1,6 +1,0 @@
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-descriptor::Target::Clone::clone (Resource "a")
-= (Resource "a")

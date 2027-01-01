@@ -12,8 +12,8 @@ open Aeneas.Bounded authz
 open AuthzProof.Expansion AuthzProof.Proposition
 namespace AuthzProof.Resolver
 
-theorem append {p c cred a b xs ys} (left : Compilation p c cred a xs)
-    (right : Compilation p c cred b ys) : Compilation p c cred (a ++ b) (xs ++ ys) := by
+theorem append {p at_ c cred a b xs ys} (left : Compilation p at_ c cred a xs)
+    (right : Compilation p at_ c cred b ys) : Compilation p at_ c cred (a ++ b) (xs ++ ys) := by
   induction left with
   | nil => exact right
   | cons expansion _ ih => exact .cons expansion ih
@@ -72,7 +72,7 @@ theorem Origins.distinct {p caller sources} (h : Origins p caller sources) :
     Compare with the expansion before it is marked for its subject. -/
 def unmarked (r : policy.Rule) := {r with hidden := false}
 
-private theorem restore {p g cred keys id r} (h : Expanded p g cred keys id r) (marks) :
+private theorem restore {p at_ g cred keys id r} (h : Expanded p at_ g cred keys id r) (marks) :
     unmarked {r with hidden := marks} = r := by
   have empty : false = r.hidden := h.1.2.2.2.2.1.symm
   unfold unmarked
@@ -98,10 +98,10 @@ theorem decide_marked (rs : List policy.Rule) (key : Str) (target : name.Name)
 
 open Gives Grants
 
-private theorem stored {p c who cred xs v w}
-    (h : Goes (StoredStep p c who cred) Accept v xs (.Ok w)) :
+private theorem stored {p at_ c who cred xs v w}
+    (h : Goes (StoredStep p at_ c who cred) Accept v xs (.Ok w)) :
     ∃ sources more, Assignments.Roster p who v.val.length xs sources ∧
-      Compilation p c cred sources more ∧ w.val.map unmarked = v.val.map unmarked ++ more := by
+      Compilation p at_ c cred sources more ∧ w.val.map unmarked = v.val.map unmarked ++ more := by
   induction xs generalizing v with
   | nil =>
     cases h with
@@ -119,9 +119,9 @@ private theorem stored {p c who cred xs v w}
       cases no
       exact ⟨_,_,.skipBinding miss roster,compiled,eq⟩
 
-private theorem provided {p c who cred direct xs v w}
-    (h : Session p c who cred direct v xs (.Ok w)) :
-    ∃ sources more, Numbered v.2.val.length xs sources ∧ Compilation p c cred sources more ∧
+private theorem provided {p at_ c who cred direct xs v w}
+    (h : Session p at_ c who cred direct v xs (.Ok w)) :
+    ∃ sources more, Numbered v.2.val.length xs sources ∧ Compilation p at_ c cred sources more ∧
       w.2.val.map unmarked = v.2.val.map unmarked ++ more := by
   induction xs generalizing v with
   | nil =>
@@ -139,12 +139,13 @@ private theorem provided {p c who cred direct xs v w}
 
 theorem compilation {s caller rs notes} (h : Resolution s caller (.Ok rs,notes)) :
     ∃ sources, Origins (SelectedPolicy s caller) caller sources ∧
-      Compilation (SelectedPolicy s caller) s.store.catalog caller.credential sources
+      Compilation (SelectedPolicy s caller) (Sites s caller) s.store.catalog caller.credential sources
         (rs.val.map unmarked) := by
   obtain ⟨⟨_,_⟩ | _,read,same⟩ := h
   case Err => cases same
   cases same
   obtain ⟨_, prior, assigned, dynamic⟩ := read.ok
+  rw [selected_ceilings] at assigned dynamic
   obtain ⟨xs,front,roster,first,one⟩ := stored assigned
   obtain ⟨ys,back,numbered,last,two⟩ := provided dynamic
   have line : prior.val.map unmarked = front := one
@@ -166,7 +167,7 @@ theorem expanded_decision {s caller revision pin}
       ∀ k ∈ s.store.catalog.keys.val, ∀ t, Canonical t → (∃ p ∈ k.patterns.val, Hierarchy.Binds p t) →
         ∀ f, policy.decide pin.authority.rules k.permission.key t f s.errors
           pin.authority.subject pin.authority.revision = .ok .Allow ↔
-          Proposition.Direct (SelectedPolicy s caller) caller.credential k t f s.errors
+          Proposition.Direct (SelectedPolicy s caller) (Sites s caller) caller.credential k t f s.errors
             caller.subject_context revision sources := by
   obtain ⟨_,_,rev,sub,_,_,read⟩ := pinned_fields checked
   obtain ⟨sources,order,compiled⟩ := compilation read

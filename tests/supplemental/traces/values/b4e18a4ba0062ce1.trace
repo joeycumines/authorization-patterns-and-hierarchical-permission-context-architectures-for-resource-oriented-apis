@@ -1,0 +1,2 @@
+client::ClientError::Display::fmt TooManyAnchors []
+= (pair (Ok unit) ["more than 1024 anchors"])

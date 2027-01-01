@@ -194,18 +194,7 @@ theorem pin (p : server.Pin) (call : request.Call) :
     server.point.Pin.alerts p = Result.ok p.authority.alerts ∧ server.point.Pin.revision p = Result.ok p.authority.revision ∧
       server.point.Pin.authorize p call = server.point.Pin.authorize_with_aliases p call (Array.to_slice (Std.Array.empty alias.Alias)) := ⟨rfl, rfl, rfl⟩
 
-def KeyOf : core.result.Result (Option (Str × alloc.vec.Vec name.Name)) context.ContextError → Option Str
-  | .Ok (some (key, _)) => some key
-  | _ => none
-
-/-- A failure of the cache lookup is a miss. A key is given only with the
-    anchor it was made for. -/
-theorem cache_key (p : server.Pin) (q : context.Query) (aliases : Slice alias.Alias) (deps : server.cache.Dependencies) {out}
-    (h : server.cache.Pin.delivery p q aliases deps = Result.ok out) :
-    server.cache.Pin.cache_key p q aliases deps = Result.ok (KeyOf out) := by
-  unfold server.cache.Pin.cache_key
-  simp only [h, bind_ok]
-  rcases out with (_ | ⟨_, _⟩) | _ <;> rfl
+theorem shared_proof (p : server.cache.SharedProof) : server.cache.SharedProof.impl.expires p = Result.ok p.expires := rfl
 
 theorem pending (p : server.flow.Pending) :
     p.selected_parents = Result.ok (p.parents.map alloc.vec.Vec.deref) ∧
@@ -374,5 +363,5 @@ theorem status_tells (s : server.Status) {text} (h : server.Status.message s = R
 #print axioms policy_expand_PolicyError_tells
 #print axioms wire_DecodeError_same
 #print axioms plan_items
-#print axioms cache_key
+#print axioms shared_proof
 end AuthzProof.PublicViews

@@ -1,2 +1,0 @@
-client::ClientError::Debug::fmt GenerationExhausted []
-= (pair (Ok unit) ["dispatch counter exhausted"])

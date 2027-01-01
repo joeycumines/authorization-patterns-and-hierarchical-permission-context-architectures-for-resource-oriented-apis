@@ -1,0 +1,2 @@
+descriptor::register::module::Api::Clone::clone (Api (some "a") ["a"])
+= (Api (some "a") ["a"])

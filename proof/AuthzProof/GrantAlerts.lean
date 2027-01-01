@@ -84,10 +84,10 @@ def SessionGate (c : descriptor.Catalog) (p : Policy) (who : Str) (direct : Bool
   Pick (g.private = true ∧ g.effect = .Permit ∧ ¬ Nameable p c who g.scope) (Stop .InvalidPrivacy notes) <|
   Checkpoint notes (Privacy p r.keys g False direct) fun _ => RecordRule v r notes
 
-def SessionStep (p : Policy) (c : descriptor.Catalog) (who : Str) (cred : policy.Ceiling) (direct : Bool)
+def SessionStep (p : Policy) (sites : List policy.ScopedCeiling) (c : descriptor.Catalog) (who : Str) (cred : policy.Ceiling) (direct : Bool)
     (state : Acc) (g : policy.Grant) :=
   Checkpoint state.1 (GrantCheck c p g false false) fun _ =>
-  Expands p c g cred state fun rule out =>
+  Expands p sites c g cred state fun rule out =>
     ∃ hidden, Marks p c who g true hidden ∧
       let r := {rule with hidden}
       ∃ notes, Report p r state.1 notes ∧ SessionGate c p who direct g state.2 r notes out

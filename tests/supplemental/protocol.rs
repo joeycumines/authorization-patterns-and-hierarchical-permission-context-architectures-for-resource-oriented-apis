@@ -6,8 +6,8 @@ use authz::context::{ContextError, Profile, Projection};
 use authz::policy::{Ceiling, ErrorPolicy, Facts, Policy, PolicyError, ScopedCeiling};
 use authz::request::{Address, Call};
 use authz::server::{
-    Code, Effect, Evidence, Handlers, Obligation, Pending, Point, Presence, ResolvedGrants, Server,
-    Step,
+    Code, Effect, Evidence, Handlers, Obligation, Pending, Point, PolicyOutcome, Presence,
+    ResolvedGrants, Server, Step,
 };
 use authz::store::Store;
 
@@ -454,7 +454,7 @@ fn one_row_supplies_two_checks_but_two_rows_need_two_observations() {
             .resume(Evidence::Policy {
                 name: "owner".into(),
                 revision: "r1".into(),
-                allowed: true
+                outcome: PolicyOutcome::Allowed
             })
             .err()
             .unwrap()

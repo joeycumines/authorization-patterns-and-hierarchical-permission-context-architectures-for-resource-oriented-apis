@@ -1,2 +1,0 @@
-freshness::SnapshotToken::Debug::fmt "t1" [false]
-= (pair (Err unit) ["SnapshotToken(..)"])

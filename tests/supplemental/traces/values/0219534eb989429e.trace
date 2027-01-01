@@ -1,2 +1,0 @@
-policy::Selection::Clone::clone (Selectors [(Selector Any (Class Read)) (Selector Any (Class Read))])
-= (Selectors [(Selector Any (Class Read)) (Selector Any (Class Read))])

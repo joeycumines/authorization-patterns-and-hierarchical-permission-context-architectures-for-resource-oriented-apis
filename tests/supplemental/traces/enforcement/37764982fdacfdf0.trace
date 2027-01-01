@@ -1,0 +1,116 @@
+descriptor::Catalog::interpret (cat @"prelude.pb" "\x0a\xf8\x09\x0a\x09gen.proto\x12\x06gen.v1\x1a\x1aauthz/v1/annotations.proto\x1a\x1bauthz/v1/field_guards.proto\x1a\x19google/api/resource.proto\x1a#google/longrunning/operations.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\"\xa8\x01\x0a\x06Widget\x12\x0e\x0a\x04name\x18\x01 \x01(\x09B\x00\x12\x0f\x0a\x05title\x18\x02 \x01(\x09B\x00\x12 \x0a\x06detail\x18\x03 \x01(\x0b2\x0e.gen.v1.DetailB\x00:[\xeaAX\x0a\x12gen.example/Widget\x121companies/{company}/teams/{team}/widgets/{widget}*\x07widgets2\x06widget\"\xf0\x01\x0a\x0bAct0Request\x12%\x0a\x04name\x18\x01 \x01(\x09B\x17\xfaA\x14\x0a\x12gen.example/Widget\x12'\x0a\x06parent\x18\x02 \x01(\x09B\x17\xfaA\x14\x12\x12gen.example/Widget\x12&\x0a\x05names\x18\x03 \x03(\x09B\x17\xfaA\x14\x0a\x12gen.example/Widget\x12\x0e\x0a\x04flag\x18\x04 \x01(\x08B\x00\x12\x1e\x0a\x04body\x18\x05 \x01(\x0b2\x0e.gen.v1.WidgetB\x00\x12 \x0a\x16return_partial_success\x18\x06 \x01(\x08B\x00\x12\x17\x0a\x0dallow_missing\x18\x07 \x01(\x08B\x00\"\x80\x01\x0a\x10UpdateWidgetItem\x12 \x0a\x06widget\x18\x01 \x01(\x0b2\x0e.gen.v1.WidgetB\x00\x121\x0a\x0bupdate_mask\x18\x02 \x01(\x0b2\x1a.google.protobuf.FieldMaskB\x00\x12\x17\x0a\x0dallow_missing\x18\x03 \x01(\x08B\x00\"?\x0a\x1aBatchUpdateWidgetsResponse\x12!\x0a\x07widgets\x18\x01 \x03(\x0b2\x0e.gen.v1.WidgetB\x00\"r\x0a\x19BatchUpdateWidgetsRequest\x12'\x0a\x06parent\x18\x01 \x01(\x09B\x17\xfaA\x14\x12\x12gen.example/Widget\x12,\x0a\x08requests\x18\x02 \x03(\x0b2\x18.gen.v1.UpdateWidgetItemB\x00\"'\x0a\x06Detail\x12\x1d\x0a\x04note\x18\x01 \x01(\x09B\x0f\xda\xf3\x18\x0b\x08\x01\x12\x07setNote\"\x07\x0a\x05Plain\"%\x0a\x08Progress\x12\x19\x0a\x0ffailed_requests\x18\x01 \x01(\x05B\x002\xf3\x01\x0a\x07Service\x12p\x0a\x04Act0\x12\x13.gen.v1.Act0Request\x1a\x16.google.protobuf.Empty\";\xca\xf3\x187\x1a\x18\x08\x01\x12\x06search\x1a\x06parentB\x04team\x1a\x16\x08\x01\x12\x03get\x1a\x04nameB\x07company\"\x03get\x12c\x0a\x12BatchUpdateWidgets\x12!.gen.v1.BatchUpdateWidgetsRequest\x1a\".gen.v1.BatchUpdateWidgetsResponse\"\x06\xca\xf3\x18\x02\x0a\x00\x1a\x11\xd2\xf3\x18\x0d\x0a\x0bgen.exampleb\x06proto3") "gen.v1.Service"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::when (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])) "active"))] [] [] [] [] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] ["gen.v1.Service/Act0"] ["gen.v1.Service/Act0"] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Server::domain #2
+= "gen.example"
+server::Server::descriptor_etag #2
+= "\"f303a45a8836ac5c7f500b75479949ea38a9df072b1b445e6745f0dcbaf30c60\""
+server::Server::manifest #2
+= (some "{\"schemaVersion\":1,\"descriptorEtag\":\"\\\"f303a45a8836ac5c7f500b75479949ea38a9df072b1b445e6745f0dcbaf30c60\\\"\",\"service\":\"gen.v1.Service\",\"apiService\":\"gen.example\",\"enabledExtensions\":[\"FIELD_GUARDS\"],\"resources\":[{\"type\":\"gen.example/Widget\",\"plural\":\"widgets\",\"patterns\":[\"companies/{company}/teams/{team}/widgets/{widget}\"]}],\"keys\":[{\"key\":\"widgets.search\",\"resourceType\":\"gen.example/Widget\",\"operation\":\"search\",\"accessClass\":\"READ\",\"explicitGrantOnly\":false,\"patterns\":[\"companies/{company}/teams/{team}\"]},{\"key\":\"widgets.get\",\"resourceType\":\"gen.example/Widget\",\"operation\":\"get\",\"accessClass\":\"READ\",\"explicitGrantOnly\":false,\"patterns\":[\"companies/{company}/teams/{team}/widgets/{widget}\"]},{\"key\":\"widgets.update\",\"resourceType\":\"gen.example/Widget\",\"operation\":\"update\",\"accessClass\":\"UPDATE\",\"explicitGrantOnly\":false,\"patterns\":[\"companies/{company}/teams/{team}/widgets/{widget}\"]},{\"key\":\"widgets.create\",\"resourceType\":\"gen.example/Widget\",\"operation\":\"create\",\"accessClass\":\"CREATE\",\"explicitGrantOnly\":false,\"patterns\":[\"companies/{company}/teams/{team}\"]},{\"key\":\"widgets.setNote\",\"resourceType\":\"gen.example/Widget\",\"operation\":\"setNote\",\"accessClass\":\"UPDATE\",\"explicitGrantOnly\":false,\"patterns\":[\"companies/{company}/teams/{team}/widgets/{widget}\",\"companies/{company}/teams/{team}\"]}],\"methods\":[{\"rpc\":\"gen.v1.Service/Act0\",\"input\":\"gen.v1.Act0Request\",\"disposition\":\"REQUIREMENTS\",\"effect\":\"READ_ONLY\",\"serverStreaming\":false,\"requirements\":[{\"key\":\"widgets.search\",\"binding\":{\"target\":{\"parent\":\"parent\"},\"patterns\":[\"companies/{company}/teams/{team}\"],\"perItem\":false,\"wildcardVariables\":[\"team\"]}},{\"key\":\"widgets.get\",\"binding\":{\"target\":{\"resource\":\"name\"},\"patterns\":[\"companies/{company}/teams/{team}/widgets/{widget}\"],\"perItem\":false,\"wildcardVariables\":[\"company\"]}}],\"itemFilter\":\"widgets.get\"},{\"rpc\":\"gen.v1.Service/BatchUpdateWidgets\",\"input\":\"gen.v1.BatchUpdateWidgetsRequest\",\"disposition\":\"REQUIREMENTS\",\"effect\":\"MUTATING\",\"serverStreaming\":false,\"requirements\":[{\"key\":\"widgets.update\",\"binding\":{\"target\":{\"resource\":\"requests[].widget.name\"},\"patterns\":[\"companies/{company}/teams/{team}/widgets/{widget}\"],\"perItem\":true,\"wildcardVariables\":[]}},{\"key\":\"widgets.create\",\"binding\":{\"target\":{\"parentOf\":\"requests[].widget.name\"},\"patterns\":[\"companies/{company}/teams/{team}/widgets/{widget}\"],\"perItem\":true,\"wildcardVariables\":[]},\"condition\":\"requests[].allow_missing\"}],\"address\":{\"operation\":\"BATCH_UPDATE\",\"resourceType\":\"gen.example/Widget\",\"binding\":{\"target\":{\"resource\":\"requests[].widget.name\"},\"patterns\":[\"companies/{company}/teams/{team}/widgets/{widget}\"],\"perItem\":true,\"wildcardVariables\":[]}},\"batch\":{\"items\":\"requests\",\"parent\":{\"target\":{\"parent\":\"parent\"},\"patterns\":[\"companies/{company}/teams/{team}\"],\"perItem\":false,\"wildcardVariables\":[]},\"hoistedFields\":[],\"partialSuccess\":\"NEVER\"},\"writer\":{\"operation\":\"UPDATE\",\"body\":\"requests[].widget\",\"allowMissing\":true,\"binding\":{\"target\":{\"resource\":\"requests[].widget.name\"},\"patterns\":[\"companies/{company}/teams/{team}/widgets/{widget}\"],\"perItem\":true,\"wildcardVariables\":[]},\"messages\":[[{\"name\":\"name\",\"collection\":false,\"writable\":false},{\"name\":\"title\",\"collection\":false,\"writable\":true},{\"name\":\"detail\",\"child\":1,\"collection\":false,\"writable\":true}],[{\"name\":\"note\",\"collection\":false,\"writable\":true,\"guard\":\"widgets.setNote\"}]]}}],\"messages\":[{\"name\":\"gen.v1.Act0Request\",\"mapEntry\":false,\"fields\":[{\"name\":\"name\",\"jsonName\":\"name\",\"kind\":\"STRING\",\"repeated\":false,\"explicit\":false},{\"name\":\"parent\",\"jsonName\":\"parent\",\"kind\":\"STRING\",\"repeated\":false,\"explicit\":false},{\"name\":\"names\",\"jsonName\":\"names\",\"kind\":\"STRING\",\"repeated\":true,\"explicit\":false},{\"name\":\"flag\",\"jsonName\":\"flag\",\"kind\":\"BOOL\",\"repeated\":false,\"explicit\":false},{\"name\":\"body\",\"jsonName\":\"body\",\"kind\":\"MESSAGE\",\"type\":\"gen.v1.Widget\",\"repeated\":false,\"explicit\":true},{\"name\":\"return_partial_success\",\"jsonName\":\"returnPartialSuccess\",\"kind\":\"BOOL\",\"repeated\":false,\"explicit\":false},{\"name\":\"allow_missing\",\"jsonName\":\"allowMissing\",\"kind\":\"BOOL\",\"repeated\":false,\"explicit\":false}]},{\"name\":\"gen.v1.BatchUpdateWidgetsRequest\",\"mapEntry\":false,\"fields\":[{\"name\":\"parent\",\"jsonName\":\"parent\",\"kind\":\"STRING\",\"repeated\":false,\"explicit\":false},{\"name\":\"requests\",\"jsonName\":\"requests\",\"kind\":\"MESSAGE\",\"type\":\"gen.v1.UpdateWidgetItem\",\"repeated\":true,\"explicit\":false}]},{\"name\":\"gen.v1.Widget\",\"mapEntry\":false,\"fields\":[{\"name\":\"name\",\"jsonName\":\"name\",\"kind\":\"STRING\",\"repeated\":false,\"explicit\":false},{\"name\":\"title\",\"jsonName\":\"title\",\"kind\":\"STRING\",\"repeated\":false,\"explicit\":false},{\"name\":\"detail\",\"jsonName\":\"detail\",\"kind\":\"MESSAGE\",\"type\":\"gen.v1.Detail\",\"repeated\":false,\"explicit\":true}]},{\"name\":\"gen.v1.UpdateWidgetItem\",\"mapEntry\":false,\"fields\":[{\"name\":\"widget\",\"jsonName\":\"widget\",\"kind\":\"MESSAGE\",\"type\":\"gen.v1.Widget\",\"repeated\":false,\"explicit\":true},{\"name\":\"update_mask\",\"jsonName\":\"updateMask\",\"kind\":\"MESSAGE\",\"type\":\"google.protobuf.FieldMask\",\"repeated\":false,\"explicit\":true},{\"name\":\"allow_missing\",\"jsonName\":\"allowMissing\",\"kind\":\"BOOL\",\"repeated\":false,\"explicit\":false}]},{\"name\":\"gen.v1.Detail\",\"mapEntry\":false,\"fields\":[{\"name\":\"note\",\"jsonName\":\"note\",\"kind\":\"STRING\",\"repeated\":false,\"explicit\":false}]},{\"name\":\"google.protobuf.FieldMask\",\"mapEntry\":false,\"fields\":[{\"name\":\"paths\",\"jsonName\":\"paths\",\"kind\":\"STRING\",\"repeated\":true,\"explicit\":false}]}],\"enums\":[]}")
+server::Caller::new (CallerIdentity "bob" "bob/s1")
+= (Ok #3)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+&server::Server::pin #2 #3 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "gen.v1.Service/Act0" Protobuf "\x0a\x1ecompanies/A/teams/B/widgets/w1\x12\x13companies/A/teams/- \x01*(\x0a\x1ecompanies/A/teams/B/widgets/w1\x12\x01x\x1a\x03\x0a\x01x0\x018\x01")
+= (Ok (Pending (new #5 (Pending (FilterParents "widgets.search" (Pattern [(Literal "companies") (Literal "A") (Literal "teams") (Id "team")])) "r1" "bob/s1" [] (some (Plan [(Check (Permission "widgets.search" "gen.example/Widget" "search" Read false) (Parent "parent") (Wildcard (Pattern [(Literal "companies") (Literal "A") (Literal "teams") (Id "team")])) "companies/A/teams/-" "widgets.search" false) (Check (Permission "widgets.get" "gen.example/Widget" "get" Read false) (Resource "name") (Concrete (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) "companies/A/teams/B/widgets/w1" "widgets.get" false)] none [] 0 false true none)) none ["active"] none))))
+server::flow::Pending::demand_for #5 (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])
+= (some (new #6 (Demand (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) ["active"] [])))
+server::point::Demand::Clone::clone #6
+= (new #7 (Demand (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) ["active"] []))
+policy::Facts::unknown
+= #8
+policy::Facts::predicate_result !8 "owner" true
+= unit
+policy::Facts::predicate_result !8 "active" true
+= unit
+server::flow::Pending::demand_for #5 (Name "companies/A/teams/B2" ["companies" "A" "teams" "B2"])
+= (some (new #9 (Demand (Name "companies/A/teams/B2" ["companies" "A" "teams" "B2"]) ["active"] [])))
+server::point::Demand::Clone::clone #9
+= (new #10 (Demand (Name "companies/A/teams/B2" ["companies" "A" "teams" "B2"]) ["active"] []))
+policy::Facts::unknown
+= #11
+policy::Facts::predicate_result !11 "owner" true
+= unit
+policy::Facts::predicate_result !11 "active" true
+= unit
+server::flow::Pending::demand_for #5 (Name "companies/A/teams/me" ["companies" "A" "teams" "me"])
+= (some (new #12 (Demand (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]) ["active"] [])))
+server::point::Demand::Clone::clone #12
+= (new #13 (Demand (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]) ["active"] []))
+policy::Facts::unknown
+= #14
+policy::Facts::predicate_result !14 "owner" true
+= unit
+policy::Facts::predicate_result !14 "active" true
+= unit
+server::flow::Pending::resume #5 (Parents "r1" [(Observation (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) "r1" (Member #8)) (Observation (Name "companies/A/teams/B2" ["companies" "A" "teams" "B2"]) "r1" (Member #11)) (Observation (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]) "r1" (Member #14))])
+= (Ok (Pending (new #15 (Pending (Read (Demand (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) ["active"] [])) "r1" "bob/s1" [] (some (Plan [(Check (Permission "widgets.search" "gen.example/Widget" "search" Read false) (Parent "parent") (Wildcard (Pattern [(Literal "companies") (Literal "A") (Literal "teams") (Id "team")])) "companies/A/teams/-" "widgets.search" false) (Check (Permission "widgets.get" "gen.example/Widget" "get" Read false) (Resource "name") (Concrete (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) "companies/A/teams/B/widgets/w1" "widgets.get" false)] none [] 0 false true none)) (some [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Name "companies/A/teams/B2" ["companies" "A" "teams" "B2"]) (Name "companies/A/teams/me" ["companies" "A" "teams" "me"])]) ["active"] none))))
+server::flow::Pending::demand_for #15 (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])
+= (some (new #16 (Demand (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) ["active"] [])))
+server::point::Demand::Clone::clone #16
+= (new #17 (Demand (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) ["active"] []))
+policy::Facts::unknown
+= #18
+policy::Facts::predicate_result !18 "owner" true
+= unit
+policy::Facts::predicate_result !18 "active" true
+= unit
+server::flow::Pending::resume #15 (Row (Observation (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) "r1" (Member #18)))
+= (Ok (Pending (new #19 (Pending (FilterItems "widgets.get" [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")])]) "r1" "bob/s1" [] (some (Plan [(Check (Permission "widgets.search" "gen.example/Widget" "search" Read false) (Parent "parent") (Wildcard (Pattern [(Literal "companies") (Literal "A") (Literal "teams") (Id "team")])) "companies/A/teams/-" "widgets.search" false) (Check (Permission "widgets.get" "gen.example/Widget" "get" Read false) (Resource "name") (Concrete (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) "companies/A/teams/B/widgets/w1" "widgets.get" false)] none [] 0 false true none)) (some [(Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Name "companies/A/teams/B2" ["companies" "A" "teams" "B2"]) (Name "companies/A/teams/me" ["companies" "A" "teams" "me"])]) ["active"] none))))
+server::flow::Pending::demand_for #19 (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])
+= (some (new #20 (Demand (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) ["active"] [])))
+server::point::Demand::Clone::clone #20
+= (new #21 (Demand (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) ["active"] []))
+policy::Facts::unknown
+= #22
+policy::Facts::predicate_result !22 "owner" true
+= unit
+policy::Facts::predicate_result !22 "active" true
+= unit
+server::flow::Pending::demand_for #19 (Name "companies/A/teams/B/widgets/w2" ["companies" "A" "teams" "B" "widgets" "w2"])
+= (some (new #23 (Demand (Name "companies/A/teams/B/widgets/w2" ["companies" "A" "teams" "B" "widgets" "w2"]) ["active"] [])))
+server::point::Demand::Clone::clone #23
+= (new #24 (Demand (Name "companies/A/teams/B/widgets/w2" ["companies" "A" "teams" "B" "widgets" "w2"]) ["active"] []))
+policy::Facts::unknown
+= #25
+policy::Facts::predicate_result !25 "owner" true
+= unit
+policy::Facts::predicate_result !25 "active" true
+= unit
+server::flow::Pending::demand_for #19 (Name "companies/A/teams/B2/widgets/w1" ["companies" "A" "teams" "B2" "widgets" "w1"])
+= (some (new #26 (Demand (Name "companies/A/teams/B2/widgets/w1" ["companies" "A" "teams" "B2" "widgets" "w1"]) ["active"] [])))
+server::point::Demand::Clone::clone #26
+= (new #27 (Demand (Name "companies/A/teams/B2/widgets/w1" ["companies" "A" "teams" "B2" "widgets" "w1"]) ["active"] []))
+policy::Facts::unknown
+= #28
+policy::Facts::predicate_result !28 "owner" true
+= unit
+policy::Facts::predicate_result !28 "active" true
+= unit
+server::flow::Pending::demand_for #19 (Name "companies/C/teams/B/widgets/w1" ["companies" "C" "teams" "B" "widgets" "w1"])
+= (some (new #29 (Demand (Name "companies/C/teams/B/widgets/w1" ["companies" "C" "teams" "B" "widgets" "w1"]) [] [])))
+server::point::Demand::Clone::clone #29
+= (new #30 (Demand (Name "companies/C/teams/B/widgets/w1" ["companies" "C" "teams" "B" "widgets" "w1"]) [] []))
+policy::Facts::unknown
+= #31
+policy::Facts::predicate_result !31 "owner" true
+= unit
+policy::Facts::predicate_result !31 "active" true
+= unit
+server::flow::Pending::demand_for #19 (Name "companies/A/teams/me/widgets/w1" ["companies" "A" "teams" "me" "widgets" "w1"])
+= (some (new #32 (Demand (Name "companies/A/teams/me/widgets/w1" ["companies" "A" "teams" "me" "widgets" "w1"]) ["active"] [])))
+server::point::Demand::Clone::clone #32
+= (new #33 (Demand (Name "companies/A/teams/me/widgets/w1" ["companies" "A" "teams" "me" "widgets" "w1"]) ["active"] []))
+policy::Facts::unknown
+= #34
+policy::Facts::predicate_result !34 "owner" true
+= unit
+policy::Facts::predicate_result !34 "active" true
+= unit
+server::flow::Pending::resume #19 (Items "r1" [(Observation (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) "r1" (Member #22)) (Observation (Name "companies/A/teams/B/widgets/w2" ["companies" "A" "teams" "B" "widgets" "w2"]) "r1" (Member #25)) (Observation (Name "companies/A/teams/B2/widgets/w1" ["companies" "A" "teams" "B2" "widgets" "w1"]) "r1" (Member #28)) (Observation (Name "companies/C/teams/B/widgets/w1" ["companies" "C" "teams" "B" "widgets" "w1"]) "r1" (Member #31)) (Observation (Name "companies/A/teams/me/widgets/w1" ["companies" "A" "teams" "me" "widgets" "w1"]) "r1" (Member #34))])
+= (Ok (Ready (new #35 (Ready [NoChange] [] [] (some (Plan [(Check (Permission "widgets.search" "gen.example/Widget" "search" Read false) (Parent "parent") (Wildcard (Pattern [(Literal "companies") (Literal "A") (Literal "teams") (Id "team")])) "companies/A/teams/-" "widgets.search" false) (Check (Permission "widgets.get" "gen.example/Widget" "get" Read false) (Resource "name") (Concrete (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) "companies/A/teams/B/widgets/w1" "widgets.get" false)] none [] 0 false true none)) [(Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) (Name "companies/A/teams/B/widgets/w2" ["companies" "A" "teams" "B" "widgets" "w2"]) (Name "companies/A/teams/B2/widgets/w1" ["companies" "A" "teams" "B2" "widgets" "w1"]) (Name "companies/A/teams/me/widgets/w1" ["companies" "A" "teams" "me" "widgets" "w1"])] none))))

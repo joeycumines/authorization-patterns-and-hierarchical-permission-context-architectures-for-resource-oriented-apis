@@ -149,7 +149,7 @@ theorem NextCursor.live {p start i} (h : NextCursor p start i) (inside : i < p.t
 private abbrev nextBody (p : Pending) :=
   Pending.next_task_loop.body p.revision p.subject p.domain p.alerts p.rules p.predicates p.errors p.plan
     p.tasks p.cursor p.effects p.statuses p.verdict p.verdicts p.batch_denial p.outer p.refuse_after
-    p.missing p.partial p.all_failed p.invalid p.allow_missing p.kind p.parents p.selected
+    p.missing p.partial p.all_failed p.invalid p.allow_missing p.kind p.parents p.selected p.«open» p.batch
 
 private theorem next_scan {p : Pending} (aligned : Aligned p) (n : Nat) (start : Std.Usize)
     (left : p.tasks.val.length - start.val = n) :

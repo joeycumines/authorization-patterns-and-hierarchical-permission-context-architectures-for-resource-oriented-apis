@@ -1,2 +1,0 @@
-descriptor::register::diagnose::Diagnostic::Display::fmt (Diagnostic DuplicateOption (Place "a" [])) []
-= (pair (Ok unit) ["a" ": " "repeated singular option or imported RPC"])

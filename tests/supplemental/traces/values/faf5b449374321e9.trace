@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic InvalidUtf8 (Place "a" []))
+= (Diagnostic InvalidUtf8 (Place "a" []))

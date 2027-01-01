@@ -5,7 +5,8 @@ use super::codec::{Dec, Enc, unexpected};
 use super::objects::{Fresh, Objects, Own, Param, Ref};
 use super::val::Val;
 use authz::client::{
-    ClientError, Features, Receipt, RefreshAction, Rejection, Retention, Unavailable, Verdict,
+    ClientError, Delivery, Features, Receipt, RefreshAction, Rejection, Retention, Unavailable,
+    Verdict,
 };
 use authz::context::{Context, ContextError, Group, KeySet, Kind, Profile, Response, Scope, Stamp};
 use authz::descriptor::{
@@ -20,7 +21,9 @@ use authz::policy::{
     Recipient, ResourcePart, ResourceType, Role, ScopedCeiling, Selection, Selector, VisibleParent,
 };
 use authz::request::{Address, Check, Encoding, GatewayError, HttpMethod};
-use authz::server::{Code, Demand, QueryError, Status, Visibility};
+use authz::server::{
+    Alias, Code, Demand, QueryError, ReportSpelling, Status, Visibility, cache::SharedProof,
+};
 use authz::{Atom, Name, NameError, Pattern, PatternError, Region, RegionError};
 use std::fmt::{self, Write};
 
@@ -126,8 +129,10 @@ fn other<T: Dec>(_: &T, value: &Val, objects: &mut Objects) -> Result<T, String>
 
 traits! {
     "::Clone::clone" (value, _second, _objects, fresh) => { Ok(Enc::enc(cloned(value), fresh)) } {
+        "alias::Alias": Own Alias,
         "alias::Visibility": Own Visibility,
         "client::ClientError": Own ClientError,
+        "client::Delivery": Own Delivery,
         "client::Features": Own Features,
         "client::Receipt": Own Receipt,
         "client::RefreshAction": Own RefreshAction,
@@ -210,6 +215,8 @@ traits! {
         "server::Code": Own Code,
         "server::Effect": Own authz::server::Effect,
         "server::Status": Ref Status,
+        "server::cache::SharedProof": Ref SharedProof,
+        "server::named::ReportSpelling": Ref ReportSpelling,
         "server::point::Demand": Ref Demand,
     }
     "::PartialEq::eq" (value, second, objects, fresh) => {

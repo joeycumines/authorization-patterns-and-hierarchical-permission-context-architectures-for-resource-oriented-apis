@@ -384,6 +384,7 @@ theorem predicates (p : Pending) : ∃ out, Pending.impl.predicates p = .ok out 
   generalize p.tasks.val[p.cursor.val] = task
   unfold Bears
   cases w : task.work with
+  | BatchAliases => exact ⟨_, rfl, Lists.none p⟩
   | PartialBatch => exact ⟨_, rfl, Lists.none p⟩
   | HandlerPolicy _ => exact ⟨_, rfl, Lists.none p⟩
   | DeploymentPolicy _ => exact ⟨_, rfl, Lists.none p⟩

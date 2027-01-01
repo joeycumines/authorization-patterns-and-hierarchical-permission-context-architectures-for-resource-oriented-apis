@@ -4,13 +4,14 @@
 
 use super::verdict::{INDEPENDENT, MATCHED, UNDISCLOSED, Verdict};
 use super::{
-    Authority, Code, Demand, Effect, Method, Obligation, Observation, Presence, ReadKind, Server,
-    Status,
+    Authority, Code, Demand, Effect, Method, Obligation, Observation, PolicyOutcome, Presence,
+    ReadKind, Server, Status, named,
 };
-use crate::descriptor::{AccessClass, Catalog, Standard, Target};
+use crate::alias::{Alias, Aliases};
+use crate::descriptor::{AccessClass, Catalog, Standard, Target, same_texts};
 use crate::domain::in_domain;
-use crate::policy::{self, Alert, Decision, ErrorPolicy, Facts, Preview, Rule};
-use crate::request::{Address, Check, Plan};
+use crate::policy::{self, Alert, Boundary, Decision, ErrorPolicy, Facts, Preview, Rule};
+use crate::request::{Address, Call, Check, EncodedCall, Plan, bind_with_aliases};
 use crate::{Name, Pattern};
 use alloc::{string::String, vec::Vec};
 
@@ -41,6 +42,14 @@ impl Step {
 
 /// The only state that grants effects. Apply them in the transaction that
 /// supplied the observations. A dry run never grants a write.
+///
+/// Only a decision makes one:
+/// ```compile_fail,E0451
+/// use authz::server::{Effect, Ready};
+/// fn forge(refused: Ready, effects: Vec<Effect>) -> Ready {
+///     Ready { effects, ..refused }
+/// }
+/// ```
 #[must_use]
 pub struct Ready {
     effects: Vec<Effect>,
@@ -116,7 +125,7 @@ pub enum Evidence {
     Policy {
         name: String,
         revision: String,
-        allowed: bool,
+        outcome: PolicyOutcome,
     },
     /// All matches for a wildcard Get, at the given revision.
     Matches {
@@ -206,6 +215,17 @@ impl Task {
 /// An owned, single-use continuation. It has no effect accessor. Inspect
 /// [`Self::obligation`], await the requested evidence, then call
 /// [`Self::resume`]. A refusal or storage failure ends the call.
+///
+/// An obligation is discharged once, so no evidence can be tried after other
+/// evidence was refused:
+/// ```compile_fail,E0382
+/// use authz::server::{Evidence, Pending};
+/// fn retry(pending: Pending, first: Evidence, second: Evidence) {
+///     if pending.resume(first).is_err() {
+///         let _ = pending.resume(second);
+///     }
+/// }
+/// ```
 #[must_use]
 pub struct Pending {
     revision: String,
@@ -236,6 +256,54 @@ pub struct Pending {
     kind: ReadKind,
     parents: Option<Vec<Name>>,
     selected: Vec<Name>,
+    // The first task that can still share its row with a new requirement.
+    open: usize,
+    batch: Option<Deferred>,
+}
+
+/// A call whose operation is authorized before the names of its items are
+/// looked up, the aliases among the operation's own names, and what its pin
+/// judges by besides the state of a [`Pending`].
+pub(super) struct Deferred {
+    call: EncodedCall,
+    aliases: Vec<Alias>,
+    descriptor_etag: String,
+    boundaries: Vec<Boundary>,
+    principal: String,
+    session: String,
+}
+
+impl Deferred {
+    pub(super) fn of(
+        phased: bool,
+        plan: &Plan,
+        server: &Server,
+        auth: &Authority,
+        call: Call<'_>,
+        aliases: &[Alias],
+    ) -> Option<Self> {
+        if !phased {
+            return None;
+        }
+        if plan.items.is_empty() {
+            return None;
+        }
+        Some(Self {
+            call: call.to_encoded(),
+            aliases: aliases.to_vec(),
+            descriptor_etag: server.descriptor_etag.clone(),
+            boundaries: server.boundaries().to_vec(),
+            principal: auth.principal.clone(),
+            session: auth.session.clone(),
+        })
+    }
+
+    fn began_on(&self, server: &Server, auth: &Authority) -> bool {
+        self.descriptor_etag == server.descriptor_etag
+            && policy::same_boundaries(&self.boundaries, server.boundaries())
+            && self.principal == auth.principal
+            && self.session == auth.session
+    }
 }
 
 impl Pending {
@@ -309,7 +377,8 @@ impl Pending {
                 }
                 Some(self.destination_demand(&task.reads, target))
             }
-            Obligation::PartialBatch
+            Obligation::BatchAliases
+            | Obligation::PartialBatch
             | Obligation::HandlerPolicy(_)
             | Obligation::DeploymentPolicy(_) => None,
         }
@@ -341,7 +410,8 @@ impl Pending {
                 patterns,
                 ..
             } => collect_destination_predicates(self, &task.reads, parent, id, patterns),
-            Obligation::PartialBatch
+            Obligation::BatchAliases
+            | Obligation::PartialBatch
             | Obligation::HandlerPolicy(_)
             | Obligation::DeploymentPolicy(_) => Vec::new(),
         }
@@ -371,7 +441,11 @@ impl Pending {
         }
     }
 
-    fn destination_demand(&self, reads: &[Vec<(String, Target)>], target: &Name) -> Demand {
+    pub(super) fn destination_demand(
+        &self,
+        reads: &[Vec<(String, Target)>],
+        target: &Name,
+    ) -> Demand {
         if any_read_allowed(self, reads, target) {
             return Demand::new(target);
         }
@@ -437,15 +511,15 @@ impl Pending {
                 Evidence::Policy {
                     name,
                     revision,
-                    allowed,
+                    outcome,
                 },
-            ) if name == *expected && revision == self.revision => {
-                if allowed {
-                    Ok(())
-                } else {
-                    Err(task.denial.clone())
-                }
-            }
+            ) if name == *expected && revision == self.revision => match &outcome {
+                PolicyOutcome::Allowed => Ok(()),
+                PolicyOutcome::Denied {
+                    permission,
+                    resource,
+                } => Err(named::denial(&self.domain, permission, resource)),
+            },
             (Obligation::Resolve { .. }, Evidence::Matches { revision, rows })
                 if revision == self.revision =>
             {
@@ -680,7 +754,7 @@ impl Pending {
     /// A requirement on another field that names the matched row would fail
     /// if that row were absent, so it explains a refusal either way.
     fn explain_shared(&mut self, item: Option<usize>, name: &Name) {
-        let found = first_reading(&self.tasks, name);
+        let found = first_reading(&self.tasks, self.open, name);
         if found < self.tasks.len() {
             self.explain_task(item, found);
         }
@@ -999,7 +1073,7 @@ fn collision(task: &Task, state: &Pending, name: &Name, facts: &Facts) -> Status
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ReadVisibility {
+pub(super) enum ReadVisibility {
     Allowed,
     Pending,
     Refused,
@@ -1046,6 +1120,38 @@ fn read_visibility(state: &Pending, read: &[(String, Target)], target: &Name) ->
     } else {
         ReadVisibility::Allowed
     }
+}
+
+/// What the best of several complete reads shows without the row.
+pub(super) fn visibility(
+    state: &Pending,
+    reads: &[Vec<(String, Target)>],
+    target: &Name,
+) -> ReadVisibility {
+    let mut best = ReadVisibility::Refused;
+    for read in reads {
+        match read_visibility(state, read, target) {
+            ReadVisibility::Allowed => return ReadVisibility::Allowed,
+            ReadVisibility::Pending => best = ReadVisibility::Pending,
+            ReadVisibility::Refused => {}
+        }
+    }
+    best
+}
+
+/// Whether one of several complete reads shows a row with these facts.
+pub(super) fn shows(
+    state: &Pending,
+    reads: &[Vec<(String, Target)>],
+    name: &Name,
+    facts: &Facts,
+) -> bool {
+    for read in reads {
+        if readable(read, state, name, facts) {
+            return true;
+        }
+    }
+    false
 }
 
 fn destination_read_static(
@@ -1288,7 +1394,24 @@ impl Pending {
             kind,
             parents: None,
             selected: Vec::new(),
+            open: 0,
+            batch: None,
         }
+    }
+
+    /// Judges rows by an authority, on behalf of no call.
+    pub(super) fn judge(server: &Server, auth: &Authority) -> Self {
+        let mut state = Self::start(auth, server.domain(), ReadKind::Read, server.errors);
+        state.rules = auth.rules.clone();
+        state.predicates = server.handlers.predicates.clone();
+        state
+    }
+
+    /// The host's evidence does not fit what it was asked for.
+    pub(super) fn fault(self) -> Status {
+        let mut status = Status::fault(&self.domain);
+        status.alerts = self.alerts;
+        status
     }
 
     pub(super) fn policy(auth: &Authority, domain: &str, work: Obligation) -> Result<Step, Status> {
@@ -1305,6 +1428,7 @@ impl Pending {
         auth: &Authority,
         method: &Method,
         plan: Plan,
+        deferred: Option<Deferred>,
     ) -> Result<Step, Status> {
         let mut state = Self::start(
             auth,
@@ -1327,6 +1451,7 @@ impl Pending {
         }
         let (target, checks) = (&plan.target, &plan.operation);
         state.schedule_checks(server, auth, method, target, plan.hidden, checks, None)?;
+        state.batch = deferred;
         state.aim(server, auth, method, &plan)?;
         state.plan = Some(plan);
         state.launch(server, auth)
@@ -1342,7 +1467,12 @@ impl Pending {
     ) -> Result<(), Status> {
         if super::is_batch(method, plan) {
             self.missing = self.verdict.is_absent();
-            self.batch(server, auth, method, plan);
+            if self.batch.is_some() {
+                let denial = super::batch_denial(&self.domain, plan, &method.primary_key());
+                self.tasks.push(Task::new(Obligation::BatchAliases, denial));
+                return Ok(());
+            }
+            self.schedule_batch(server, auth, method, plan);
             return Ok(());
         }
         if self.verdict.is_absent() {
@@ -1615,7 +1745,7 @@ impl Pending {
     }
 
     fn row_index(&mut self, name: &Name, denial: &Status) -> usize {
-        let i = first_reading(&self.tasks, name);
+        let i = first_reading(&self.tasks, self.open, name);
         if i < self.tasks.len() {
             return i;
         }
@@ -1808,7 +1938,86 @@ impl Pending {
         Ok(())
     }
 
-    fn batch(&mut self, server: &Server, auth: &Authority, method: &Method, plan: &Plan) {
+    /// Whether this pin judges as the one that began the call did. A server
+    /// that is built anew numbers its policies from the start, so that number
+    /// tells nothing.
+    fn began_on(&self, server: &Server, auth: &Authority) -> bool {
+        let Some(batch) = &self.batch else {
+            return false;
+        };
+        self.revision == auth.revision
+            && self.subject == auth.subject
+            && self.errors == server.errors
+            && same_texts(&self.predicates, &server.handlers.predicates)
+            && policy::same_rules(&self.rules, &auth.rules)
+            && batch.began_on(server, auth)
+    }
+
+    /// Bind the items of a call once its operation is authorized and their
+    /// names are looked up.
+    pub(super) fn resolve_batch(
+        mut self,
+        server: &Server,
+        auth: &Authority,
+        revision: &str,
+        aliases: &[Alias],
+    ) -> Result<Step, Status> {
+        if !matches!(self.obligation(), Obligation::BatchAliases)
+            || self.revision.as_str() != revision
+            || !self.began_on(server, auth)
+        {
+            return Err(self.fault());
+        }
+        let catalog = server.store.catalog();
+        let Some(plan) = self.bind_batch(catalog, aliases) else {
+            return Err(self.fault());
+        };
+        let Some(method) = self.batch_method(catalog) else {
+            return Err(self.fault());
+        };
+        self.cursor += 1;
+        self.open = self.tasks.len();
+        self.invalid = super::is_malformed(&plan);
+        self.schedule_batch(server, auth, method, &plan);
+        self.plan = Some(plan);
+        self.advance()
+    }
+
+    fn batch_method<'a>(&self, catalog: &'a Catalog) -> Option<&'a Method> {
+        match &self.batch {
+            Some(batch) => catalog.method(&batch.call.rpc),
+            None => None,
+        }
+    }
+
+    /// The request with every name looked up, or nothing if the host's lookup
+    /// is at fault. The operation is decided, so nothing new may be said of a
+    /// name that it was decided by.
+    fn bind_batch(&self, catalog: &Catalog, aliases: &[Alias]) -> Option<Plan> {
+        let Some(method) = self.batch_method(catalog) else {
+            return None;
+        };
+        let (Some(batch), Some(first)) = (&self.batch, &self.plan) else {
+            return None;
+        };
+        let mut known = batch.aliases.to_vec();
+        for alias in aliases {
+            known.push(alias.clone());
+        }
+        let known = Aliases::Verified(&known);
+        if !known.valid_for_catalog(catalog) {
+            return None;
+        }
+        let Ok(plan) = bind_with_aliases(catalog, method, batch.call.as_call(), known) else {
+            return None;
+        };
+        if !plan.same_operation(first) {
+            return None;
+        }
+        Some(plan)
+    }
+
+    fn schedule_batch(&mut self, server: &Server, auth: &Authority, method: &Method, plan: &Plan) {
         let key = method.primary_key();
         let denial = super::batch_denial(&self.domain, plan, &key);
         self.batch_denial = Some(denial.clone());
@@ -2256,9 +2465,10 @@ fn allows_missing(method: &Method, plan: &Plan) -> bool {
         && (method.is_standard(Standard::Update) || method.is_standard(Standard::Delete))
 }
 
-/// Where a row is read, or the number of tasks if none reads it.
-fn first_reading(tasks: &[Task], name: &Name) -> usize {
-    let mut i = 0;
+/// Where a row is read from this task on, or the number of tasks if none
+/// reads it.
+fn first_reading(tasks: &[Task], from: usize, name: &Name) -> usize {
+    let mut i = from;
     while i < tasks.len() {
         if reads_row(&tasks[i], name) {
             return i;
@@ -2475,6 +2685,42 @@ fn served_reads(catalog: &Catalog, ty: &str) -> Vec<Vec<(String, Target)>> {
         }
     }
     reads
+}
+
+/// The served reads that can return this name.
+pub(super) fn observable_reads(catalog: &Catalog, target: &Name) -> Vec<Vec<(String, Target)>> {
+    let mut reads = Vec::new();
+    for resource in catalog.resources() {
+        if in_domain(resource.patterns(), target) {
+            let ty = resource.resource_type();
+            for method in catalog.methods() {
+                if (method.observes(ty, Standard::Get) || method.observes(ty, Standard::List))
+                    && binds_target(method, target)
+                {
+                    reads.push(read_checks(method));
+                }
+            }
+        }
+    }
+    reads
+}
+
+/// Whether the requirements of a read have the target, or its parent, in their
+/// domains.
+fn binds_target(method: &Method, target: &Name) -> bool {
+    for requirement in method.requirements.iter() {
+        let site = match requirement.binding.target {
+            Target::Root => continue,
+            Target::Resource(_) => target.clone(),
+            Target::Parent(_) | Target::ParentOf(_) => target.parent(),
+        };
+        if requirement.condition.is_none()
+            && !in_domain(&requirement.binding.target_patterns(), &site)
+        {
+            return false;
+        }
+    }
+    true
 }
 
 fn read_checks(method: &Method) -> Vec<(String, Target)> {

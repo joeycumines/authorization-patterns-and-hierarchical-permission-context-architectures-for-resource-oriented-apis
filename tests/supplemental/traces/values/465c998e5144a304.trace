@@ -1,0 +1,4 @@
+policy::Selection::Clone::clone (Roles [])
+= (Roles [])
+request::gateway::GatewayError::Display::fmt UnknownMethod [false true true]
+= (pair (Err unit) ["RPC not in this catalog"])

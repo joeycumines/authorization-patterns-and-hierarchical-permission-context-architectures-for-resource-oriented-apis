@@ -1,2 +1,0 @@
-request::gateway::HttpMethod::Debug::fmt Get [false true true]
-= (pair (Err unit) ["Get"])

@@ -1,0 +1,4 @@
+context::Kind::Clone::clone Allow
+= Allow
+policy::document::Policy::new
+= (Policy [] [] [] [] [] [] [])

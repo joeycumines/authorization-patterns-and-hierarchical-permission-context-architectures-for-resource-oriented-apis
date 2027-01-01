@@ -100,15 +100,25 @@ theorem TokenHistory.preserves {initial calls final} (h : TokenHistory initial c
       obtain ⟨nd, mem⟩ := ih unique
       exact ⟨nd, fun t => by simpa using mem t⟩
 
-def CurrentSource (text : Str) : core.result.Result freshness.Source freshness.SourceError → Prop :=
-  Pick (text.bytes.val = []) (· = .Err .EmptyToken) (· = .Ok ⟨text, none⟩)
+/-- The only source, with the revision it reports, if it reports one. -/
+def CurrentSource (text : Str) (revision : Option freshness.Revision) : core.result.Result freshness.Source freshness.SourceError → Prop :=
+  Pick (text.bytes.val = []) (· = .Err .EmptyToken) (· = .Ok ⟨text, .Current revision⟩)
 
-theorem source_current (text : Str) : Gives Eq (freshness.Source.current text) (CurrentSource text) := by
+theorem source_current_at (text : Str) (revision : freshness.Revision) :
+    Gives Eq (freshness.Source.current_at text revision) (CurrentSource text (some revision)) := by
+  unfold freshness.Source.current_at CurrentSource
+  have execution := (token_new text).iff
+  by_cases empty : text.bytes.val = []
+  · rw [(execution (.Err .EmptyToken)).mpr (by simp [TokenNew, Pick, empty]), bind_ok, pick_true empty]
+    exact ret rfl
+  rw [(execution (.Ok text)).mpr (by simp [TokenNew, Pick, empty]), bind_ok, pick_false empty]
+  exact ret rfl
+
+theorem source_current (text : Str) : Gives Eq (freshness.Source.current text) (CurrentSource text none) := by
   unfold freshness.Source.current CurrentSource
   have execution := (token_new text).iff
   by_cases empty : text.bytes.val = []
-  · rw [(execution (.Err .EmptyToken)).mpr (by simp [TokenNew, Pick, empty]), bind_ok,
-      pick_true empty]
+  · rw [(execution (.Err .EmptyToken)).mpr (by simp [TokenNew, Pick, empty]), bind_ok, pick_true empty]
     exact ret rfl
   rw [(execution (.Ok text)).mpr (by simp [TokenNew, Pick, empty]), bind_ok, pick_false empty]
   exact ret rfl
@@ -117,14 +127,14 @@ theorem current_empty_token_rejected (text : Str) (empty : text.bytes.val = []) 
     freshness.Source.current text = .ok (.Err .EmptyToken) :=
   ((source_current text).iff _).mpr (by simp [CurrentSource, Pick, empty])
 
-theorem current_nonempty_ignores_floor (text : Str) (nonempty : text.bytes.val ≠ []) (floor : Option Str) :
-    freshness.Source.current text = .ok (.Ok ⟨text, none⟩) ∧
-      freshness.Source.fence ⟨text, none⟩ floor = .ok (.Ok text) :=
-  ⟨((source_current text).iff _).mpr (by simp [CurrentSource, Pick, nonempty]), rfl⟩
+/-- A current source is always current, so it ignores every floor. -/
+theorem current_ignores_floor (text : Str) (revision : Option freshness.Revision) (floor : Option Str) :
+    freshness.Source.fence ⟨text, .Current revision⟩ floor = .ok (.Ok text) := rfl
 
 #print axioms token_new
 #print axioms token_debug
 #print axioms non_repeating_exact
 #print axioms TokenHistory.preserves
 #print axioms source_current
+#print axioms source_current_at
 end AuthzProof.FreshnessLaws

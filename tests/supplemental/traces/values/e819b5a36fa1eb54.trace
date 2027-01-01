@@ -1,2 +1,0 @@
-descriptor::register::diagnose::Diagnostic::Display::fmt (Diagnostic InvalidExtension (Place "a" [])) []
-= (pair (Ok unit) ["a" ": " "invalid protobuf option extension"])

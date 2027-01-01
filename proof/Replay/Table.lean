@@ -34,6 +34,9 @@ replay_bridge
   both server.cache.SharedProof [key, expires]
   both server.point.Demand [target, predicates, evaluations]
   both server.point.PointRead [demand, revision]
+  both server.point.ReadCheck [demand, revision]
+  both server.named.ReportSpelling [as_str]
+  view server.named.NamedCall []
   both server.flow.Pending [obligation, revision, subject_context, alerts, plan, selected_parents,
     predicates, batch_failures]
   both server.flow.Ready [effects, failed_requests, alerts, plan, selected, list_parent]

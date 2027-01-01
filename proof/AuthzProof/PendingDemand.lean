@@ -130,7 +130,7 @@ theorem include_key {p : Pending} (fits : RulesFit p) {keys t d} (g : Gathers p 
     have drawn : ∀ rs, rs ⊆ p.rules.val → ∀ v : Demand, Drawn (p.rules.val.filterMap (·.predicate)) v.predicates.val ∧
         Drawn (p.rules.val.map (·.source)) (v.evaluations.val.map (·.rule.source)) → Demands.Requires p.subject p.revision key v rs w →
         Drawn (p.rules.val.filterMap (·.predicate)) w.predicates.val ∧ Drawn (p.rules.val.map (·.source)) (w.evaluations.val.map (·.rule.source)) := by
-      let a : server.Authority := ⟨p.rules, Vec.new _, p.subject, p.subject, .Unrestricted, p.revision⟩
+      let a : server.Authority := ⟨p.rules, Vec.new _, p.subject, p.subject, .Unrestricted, p.subject, p.revision⟩
       intro rs
       induction rs with
       | nil => intro _ v ok h; cases h; exact ok
@@ -431,7 +431,7 @@ def Candidate (work : server.Obligation) (t : name.Name) : Prop :=
   | .Resolve _ c | .FilterParents _ c => Hierarchy.Binds c t
   | .FilterItems _ ps => ∃ range ∈ ps.val, Hierarchy.Binds range t
   | .Destination parent id ps _ => ParentSpelling t parent.path ∧ (∃ range ∈ ps.val, Hierarchy.Binds range t) ∧ ChosenID id t
-  | .PartialBatch | .HandlerPolicy _ | .DeploymentPolicy _ => False
+  | .BatchAliases | .PartialBatch | .HandlerPolicy _ | .DeploymentPolicy _ => False
 
 /-- The keys whose answer at the row still turns on its facts. -/
 def Turns (p : Pending) (task : Task) (t : name.Name) (k : Str) : Prop :=
@@ -478,6 +478,7 @@ theorem demand_for (p : Pending) (fits : RulesFit p) (t : name.Name) (rep : Repr
     | false => exact ⟨none, by simp [run], .inr ⟨fun h => Bool.noConfusion (law.mpr h), rfl⟩⟩
   unfold Turns
   cases w : task.work with
+  | BatchAliases => exact ⟨none, rfl, .inr ⟨id, rfl⟩⟩
   | PartialBatch => exact ⟨none, rfl, .inr ⟨id, rfl⟩⟩
   | HandlerPolicy _ => exact ⟨none, rfl, .inr ⟨id, rfl⟩⟩
   | DeploymentPolicy _ => exact ⟨none, rfl, .inr ⟨id, rfl⟩⟩

@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic InvalidExtension (Place "a" []))
+= (Diagnostic InvalidExtension (Place "a" []))

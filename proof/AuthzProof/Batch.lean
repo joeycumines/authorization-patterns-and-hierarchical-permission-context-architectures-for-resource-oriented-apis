@@ -57,8 +57,8 @@ theorem Batch.framed {p s a m plan q cost} (h : Batch p s a m plan q)
 
 set_option maxHeartbeats 1000000 in
 theorem batch {p a m plan cost} (s : server.Server) (h : BatchInputs p a m plan cost) :
-    Gives Eq (Pending.batch p s a m plan) (Batch p s a m plan) := by
-  unfold Pending.batch Batch
+    Gives Eq (Pending.schedule_batch p s a m plan) (Batch p s a m plan) := by
+  unfold Pending.schedule_batch Batch
   refine bind_fact (primary m) (fun key chosen => ?_)
   refine bind_fact (batch_denial _ _ _ (h.size _ chosen) h.parent) (fun diag _ => ?_)
   refine known (Handler.statusClone _) ?_

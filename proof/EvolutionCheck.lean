@@ -78,12 +78,12 @@ def ask (source : core.result.Result Source SourceError) : List (Option Str) →
       | .Ok tail => return .Ok (head :: tail)
       | .Err e => return .Err e
 def fences := do
-  return [← ask (← Source.impl.replica (rev 2 7) ⟨2,by decide⟩ .Active)
+  return [← ask (← Source.replica (rev 2 7) ⟨2,by decide⟩ .Active)
       [none,some t%"",some t%"v1:auth:2:7",some t%"v1:auth:2:8",some t%"v1:auth:3:0",some t%"v1:auth:1:9",
         some t%"v1:other:9:9",some t%"v1:auth:2"],
-    ← ask (← Source.impl.replica (rev 2 7) ⟨2,by decide⟩ .FloorUnplaceable) [none,some t%"v1:auth:2:1",some t%"v1:auth:1:9"],
-    ← ask (← Source.impl.replica (rev 2 7) ⟨3,by decide⟩ .Active) [none,some t%"junk"],
-    ← ask (← Source.impl.replica (rev 2 7) ⟨1,by decide⟩ .Active) [none],
+    ← ask (← Source.replica (rev 2 7) ⟨2,by decide⟩ .FloorUnplaceable) [none,some t%"v1:auth:2:1",some t%"v1:auth:1:9"],
+    ← ask (← Source.replica (rev 2 7) ⟨3,by decide⟩ .Active) [none,some t%"junk"],
+    ← ask (← Source.replica (rev 2 7) ⟨1,by decide⟩ .Active) [none],
     ← ask (← Source.current t%"opaque") [some t%"junk"],
     ← ask (← Source.current t%"") [none]]
 def held : core.result.Result SnapshotToken FenceError := .Ok t%"v1:auth:2:7"

@@ -1,4 +1,0 @@
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-domain::RegionError::Debug::fmt InvalidHole [false true]
-= (pair (Err unit) ["InvalidHole"])

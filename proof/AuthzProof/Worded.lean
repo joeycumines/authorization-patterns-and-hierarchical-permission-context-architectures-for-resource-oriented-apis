@@ -364,7 +364,7 @@ theorem applied_says {p t e q} (h : AppliesFor p t e (.Ok (),q)) (here : t ∈ p
       · exact walked
     · cases h
   case HandlerPolicy.Policy | DeploymentPolicy.Policy =>
-    rcases h with ⟨_, ⟨_, h⟩ | ⟨_, h⟩⟩ | ⟨_, h⟩ <;> cases h; exact .refl _
+    rw [PolicyReport.passed h |>.2.2.2]; exact .refl _
   case Resolve.Matches =>
     rcases h with ⟨_, h⟩ | ⟨_, h⟩
     · exact searched_says h w (w.needs t here) (w.primary t here)

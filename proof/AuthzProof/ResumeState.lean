@@ -1,5 +1,6 @@
 module
 public import AuthzProof.Explain
+public import AuthzProof.NamedPolicy
 
 @[expose] public section
 open Aeneas.Bounded authz server.flow
@@ -21,6 +22,7 @@ representation law. It says nothing about its identity, revision, or facts. -/
 def EvidenceRepresentation : Evidence → Prop
   | .Items _ rows => ∀ row ∈ rows.val, Represented row.name
   | .Destination row => Represented row.name
+  | .Policy _ _ (.Denied permission resource) => NamedPolicy.Represented permission resource
   | _ => True
 
 /-- The parts of a successful application that subsequent tasks rely on.

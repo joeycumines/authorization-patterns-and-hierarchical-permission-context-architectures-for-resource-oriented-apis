@@ -1,6 +1,0 @@
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-alias::Visibility::PartialEq::eq OwnResource OwnResource
-= true
-descriptor::RegistrationError::Clone::clone ConflictingPermission
-= ConflictingPermission

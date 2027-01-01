@@ -142,6 +142,7 @@ theorem Rule.live {i s input bind out} (current : Current i s) (data : Admissibl
     case inr => trivial
     obtain ⟨⟨_ | _,_⟩,resolution,same⟩ := auth
     case Err => cases same
+    obtain ⟨_,_,same⟩ := same
     cases same
     obtain ⟨inv,read⟩ := data
     exact Answer.live (pin := ⟨s,_⟩) answer (read _ origin ready.store.live) ready

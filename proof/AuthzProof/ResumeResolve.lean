@@ -23,7 +23,7 @@ noncomputable def SharedDenials (item : Option Std.Usize) (p : Pending) (ns : Li
   ns.foldl (fun q n => if n.item = item ∧ n.group = INDEPENDENT ∧ n.role ≠ .Hidden then Explained q item INDEPENDENT n.order n.denial else q) p
 
 def ExplainsShared (item : Option Std.Usize) (n : name.Name) (p q : Pending) : Prop :=
-  ∃ i, FirstReading p.tasks.val n i ∧
+  ∃ i, FirstReading p.tasks.val p.«open».val n i ∧
     q = match p.tasks.val[i]? with
       | some t => SharedDenials item p t.needs.val
       | none => p
@@ -86,7 +86,7 @@ private theorem explain_task {p : Pending} {item} (at_ : Placed p item) {i : Std
 
 theorem explain_shared {p : Pending} {item} (at_ : Placed p item) (n : name.Name) :
     Gives Eq (Pending.explain_shared p item n) (ExplainsShared item n p) := by
-  obtain ⟨i, _, run, rfl, spec⟩ := first_reading p.tasks n
+  obtain ⟨i, _, run, rfl, spec⟩ := first_reading p.tasks p.«open» n
   have only : ∀ q, ExplainsShared item n p q ↔ q = match p.tasks.val[i.val]? with
       | some t => SharedDenials item p t.needs.val
       | none => p := fun q => by

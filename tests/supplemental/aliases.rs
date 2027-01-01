@@ -93,6 +93,31 @@ fn prefixes_resolve_from_the_outside_in() {
     assert!(*row_demand(&read).target() == nm(WIDGET));
 }
 
+/// The host may list a prefix in either spelling. If it lists both, one
+/// lookup has to decide, whatever the other says.
+#[test]
+fn the_first_entry_for_a_prefix_counts_and_its_target_is_final() {
+    let server = server_with(suite_catalog(), viewer_policy(nm(TEAM)));
+    let read = |aliases: &[Alias]| {
+        let supplied = b"companies/A/teams/mine/widgets/latest";
+        match run(&server, SUITE_GET, bytes_field(1, supplied), aliases) {
+            Ok(Step::Pending(read)) => text(row_demand(&read).target().as_str()),
+            _ => panic!("the caller reads all of Team B"),
+        }
+    };
+    let second = "companies/A/teams/B/widgets/w2";
+    let written = || alias("companies/A/teams/mine/widgets/latest", Some(WIDGET));
+    let canonical = || alias("companies/A/teams/B/widgets/latest", Some(second));
+    assert_eq!(read(&[mine(), written(), canonical()]), WIDGET);
+    assert_eq!(read(&[mine(), canonical(), written()]), second);
+    assert_eq!(read(&[canonical(), written(), mine()]), second);
+
+    // No entry applies to a target, or to a name that is not in the request.
+    let chained = alias(WIDGET, Some(second));
+    let elsewhere = alias("companies/A/teams/D", None);
+    assert_eq!(read(&[mine(), written(), chained, elsewhere]), WIDGET);
+}
+
 #[test]
 fn a_miss_is_reported_only_to_a_caller_who_could_see_every_candidate() {
     let latest = || [alias("companies/A/teams/B/widgets/latest", None)];

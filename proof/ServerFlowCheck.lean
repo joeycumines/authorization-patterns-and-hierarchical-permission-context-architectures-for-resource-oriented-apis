@@ -111,7 +111,7 @@ def requestRows (rules : Slice policy.Rule) (visible : Bool) : Pending := {
   verdict := ⟨false,false,false,if visible then none else cause undisclosed ⟨0,by decide⟩ denyLeft⟩
   verdicts := ⟨[],by decide⟩, batch_denial := none, outer := ⟨0,by decide⟩, refuse_after := none
   missing := false, «partial» := false, all_failed := t%"", invalid := false, allow_missing := false, kind := .Read
-  parents := none, selected := ⟨[],by decide⟩ }
+  parents := none, selected := ⟨[],by decide⟩, «open» := ⟨0,by decide⟩, batch := none }
 def pointRead (rules : Slice policy.Rule) : server.point.PointRead :=
   ⟨demand left,denyLeft,revision,subject,rules,.FailClosed⟩
 def first := requestRows supplemented true
@@ -143,7 +143,7 @@ def observations : Result (List Answer) := do
     ← Pending.resume afterMiss (row right true),
     ← Pending.resume first (row right true),
     ← Pending.resume first (.Row ⟨left,t%"r2",.Member (facts true)⟩),
-    ← Pending.resume first (.Policy predicateName revision true),
+    ← Pending.resume first (.Policy predicateName revision .Allowed),
     ← Pending.resume first (row left true),
     ← Pending.resume second (row right true),
     ← Pending.resume first (row left false),
@@ -240,11 +240,16 @@ def policyPending : Pending :=
     tasks := ⟨[job (.HandlerPolicy predicateName) denyLeft],by decide⟩ }
 def policyOutcomes : Result (List Answer) := do
   return [
-    ← Pending.resume policyPending (.Policy predicateName t%"r0" true),
-    ← Pending.resume policyPending (.Policy predicateName revision false),
-    ← Pending.resume policyPending (.Policy predicateName revision true)]
+    ← Pending.resume policyPending (.Policy predicateName t%"r0" .Allowed),
+    ← Pending.resume policyPending (.Policy predicateName revision (.Denied none none)),
+    ← Pending.resume policyPending (.Policy predicateName revision (.Denied (some denyLeft) (some ⟨left.path⟩))),
+    ← Pending.resume policyPending (.Policy predicateName revision (.Denied (some late) none)),
+    ← Pending.resume policyPending (.Policy predicateName revision .Allowed)]
+/-- A policy that names no permission and nothing that the caller sent is refused in the general words. -/
+def unnamed : server.Status :=
+  ⟨.Single (.Denied t%"Permission denied (or the resource might not exist)." t%"" t%""),service,⟨[],by decide⟩⟩
 kernel_reduction policy_evidence : policyOutcomes = .ok [
-  .Err fault,.Err denyLeft,outcome .NoChange plan]
+  .Err fault,.Err unnamed,.Err denyLeft,.Err fault,outcome .NoChange plan]
 
 /-! What a handler reads from a pending call before it fetches anything. -/
 def asks (work : server.Obligation) (rules : Slice policy.Rule) : Pending :=

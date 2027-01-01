@@ -1,0 +1,2 @@
+policy::Selector::class "" Delete
+= (Selector (Exact "") (Class Delete))

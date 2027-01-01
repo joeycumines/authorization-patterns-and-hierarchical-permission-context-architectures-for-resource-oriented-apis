@@ -1,0 +1,18 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+server::Server::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "shop.example/Widget") (Class Read))])))] [] [] [] [] [])
+= (Ok #1)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+&server::Server::pin #1 #2 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::cache_keys (server::Server::pin #1 #2 "r1") (Query "shop.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current_at "v1:a:1:1" (Revision "a" 1 1)) (Timestamp 200 0) (Timestamp 300 0)) [(Resolved (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]) (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Readable)] "(server::Caller::new (CallerIdentity \"alice\" \"alice\"))"
+= []
+server::Pin::query_with_aliases (server::Server::pin #1 #2 "r1") (Query "shop.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current_at "v1:a:1:1" (Revision "a" 1 1)) (Timestamp 200 0) (Timestamp 300 0)) [(Resolved (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]) (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Readable)]
+= (Err (QueryError Fault []))
+context::Snapshot::expires (Snapshot (freshness::Source::current_at "v1:a:1:1" (Revision "a" 1 1)) (Timestamp 200 0) (Timestamp 300 0))
+= (Timestamp 200 0)
+server::Pin::query_with_proofs (server::Server::pin #1 #2 "r1") (Query "shop.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current_at "v1:a:1:1" (Revision "a" 1 1)) (Timestamp 200 0) (Timestamp 300 0)) [(Resolved (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]) (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) Readable)] (Reuse "(server::Caller::new (CallerIdentity \"alice\" \"alice\"))" [] (Timestamp 50 0))
+= (Err (QueryError Fault []))

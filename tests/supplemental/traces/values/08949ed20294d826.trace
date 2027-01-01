@@ -1,4 +1,0 @@
-policy::Selector::class "a" Read
-= (Selector (Exact "a") (Class Read))
-client::Unavailable::Display::fmt Unimplemented [false true true]
-= (pair (Err unit) ["method is not implemented"])

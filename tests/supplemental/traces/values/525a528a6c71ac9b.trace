@@ -1,4 +1,0 @@
-policy::document::Policy::new
-= (Policy [] [] [] [] [] [] [])
-alias::Visibility::Clone::clone OwnResource
-= OwnResource

@@ -168,8 +168,10 @@ theorem bind_exact_between {c : descriptor.Catalog} [NameTables.Indexed c.schema
   unfold request.bind_with_aliases BodyPlan ReadsBody at *
   cases h : call.encoding
   · rw [h] at bind real read
+    rw [show request.decode c d call = request.binary.decode c.schema d call.body by rw [request.decode, h]]
     exact body_after_decode c live d aliases text plans (binary c.schema d call.body) bind real read
   · rw [h] at bind real read
+    rw [show request.decode c d call = request.json.decode c.schema d call.body by rw [request.decode, h]]
     exact body_after_decode c live d aliases text plans (jsonExact h) bind real read
 
 #print axioms binary

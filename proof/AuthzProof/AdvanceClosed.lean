@@ -8,7 +8,7 @@ namespace AuthzProof.Enforcement
 private def root : name.Name := ⟨pb%"", Vec.new _⟩
 private def alerts : Vec policy.Alert := ⟨[⟨pb%"widgets.get", root, .PrivateRule⟩], by decide⟩
 private def authority : server.Authority :=
-  ⟨Vec.new _, alerts, pb%"alice", pb%"alice", .Unrestricted, pb%"r1"⟩
+  ⟨Vec.new _, alerts, pb%"alice", pb%"alice", .Unrestricted, pb%"", pb%"r1"⟩
 private def initial : Pending := Initial authority pb%"widgets.example" .Write .FailClosed
 private def denied : server.Status :=
   ⟨.Single (.Denied pb%"" pb%"widgets.get" pb%""), initial.domain, Vec.new _⟩

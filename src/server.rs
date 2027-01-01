@@ -7,6 +7,7 @@ use crate::descriptor::{AccessClass, Binding, Catalog, Disposition, Method, Stan
 use crate::domain::in_domain;
 use crate::policy::{
     self, Alert, Ceiling, ErrorPolicy, Evaluation, Facts, Grant, PolicyError, Preview, Rule,
+    ScopedCeiling,
 };
 use crate::policy::{Boundary, Policy};
 use crate::request::{self, Address, Call, Check};
@@ -17,6 +18,7 @@ use alloc::vec::Vec;
 pub mod cache;
 mod digest;
 mod etag;
+mod manifest;
 pub use etag::descriptor_etag;
 
 /// Verified by the host, never decoded from an application request.
@@ -45,6 +47,7 @@ impl Caller {
             principal: String::from(identity.subject),
             subject_context: String::from(identity.subject_context_id),
             credential: Ceiling::Unrestricted,
+            sites: Vec::new(),
             grants: ResolvedGrants::Supplement(Vec::new()),
         })
     }
@@ -53,6 +56,16 @@ impl Caller {
     #[must_use]
     pub fn with_ceiling(mut self, ceiling: Ceiling) -> Self {
         self.credential = ceiling;
+        self
+    }
+
+    /// Apply what limits this session at certain scopes, such as the plan of a
+    /// tenant, as if the policy stored it too (§3.3). An invalid one, or one
+    /// below a permit that it would take a key from, fails every call. Which
+    /// scopes the caller can name still depends on the policy alone (§3.6).
+    #[must_use]
+    pub fn with_scoped_ceilings(mut self, ceilings: Vec<ScopedCeiling>) -> Self {
+        self.sites = ceilings;
         self
     }
 
@@ -70,6 +83,7 @@ pub struct Caller {
     principal: String,
     subject_context: String,
     credential: Ceiling,
+    sites: Vec<ScopedCeiling>,
     grants: ResolvedGrants,
 }
 
@@ -118,12 +132,16 @@ struct Authority {
     subject: String,
     principal: String,
     credential: Ceiling,
+    /// What the session adds to the policy. See [`cache`].
+    session: String,
     revision: String,
 }
 
 mod point;
-pub use point::{Demand, Point, PointRead};
+pub use point::{Demand, Point, PointRead, ReadCheck, ServedRead};
 mod flow;
+mod named;
+pub use named::{NamedCall, PolicyOutcome, ReportSpelling};
 mod verdict;
 pub use flow::{Evidence, Pending, Ready, Step};
 
@@ -133,9 +151,11 @@ pub use flow::{Evidence, Pending, Ready, Step};
 pub struct QueryOutput {
     response: Response,
     alerts: Vec<Alert>,
-    principal: String,
+    /// What its proofs depend on. See [`cache`].
+    basis: String,
+    /// The contexts that were not taken from a cache.
+    computed: Vec<usize>,
     proof_expiry: crate::freshness::Timestamp,
-    publication: u64,
 }
 
 impl QueryOutput {
@@ -218,6 +238,11 @@ pub enum Obligation {
         patterns: Vec<Pattern>,
         item: Option<usize>,
     },
+    /// The operation of a batch is authorized. Look up the indirect prefixes
+    /// in the names of its items at the pinned revision, and go on with
+    /// [`Pin::resolve_batch`]. Until then, the checks on items in the
+    /// [`request::Plan`] take every name as it is written.
+    BatchAliases,
     /// Report late item failures at the original request indices.
     PartialBatch,
     HandlerPolicy(String),
@@ -1173,6 +1198,7 @@ impl Server {
                 &self.store.policy,
                 &caller.principal,
                 &caller.credential,
+                &caller.sites,
                 grants,
                 self.store.projection.is_direct(),
                 &mut alerts,
@@ -1182,6 +1208,7 @@ impl Server {
                 &self.store.policy.without_assignments(),
                 &caller.principal,
                 &caller.credential,
+                &caller.sites,
                 grants,
                 self.store.projection.is_direct(),
                 &mut alerts,
@@ -1195,6 +1222,7 @@ impl Server {
                 subject: caller.subject_context.clone(),
                 principal: caller.principal.clone(),
                 credential: caller.credential.clone(),
+                session: cache::session(caller),
             }),
             Err(_) => {
                 let mut status = Status::fault(self.domain());
@@ -1244,6 +1272,11 @@ impl Server {
         &self.descriptor_etag
     }
 
+    /// [`Catalog::manifest`] of this deployment, for its own application.
+    pub fn manifest(&self) -> Option<Vec<u8>> {
+        manifest::write(self.store.catalog(), &self.descriptor_etag)
+    }
+
     /// Serve a direct query without an application row transaction. For
     /// indirect anchors or several operations on one authority, use [`Self::pin`].
     pub fn query_permission_contexts(
@@ -1253,7 +1286,15 @@ impl Server {
         snapshot: &Snapshot,
     ) -> Result<QueryOutput, QueryError> {
         match self.compile(caller, "") {
-            Ok(authority) => self.project(&authority, query, snapshot, &[]),
+            Ok(authority) => self.project(
+                &authority,
+                query,
+                snapshot,
+                &[],
+                String::new(),
+                &[],
+                snapshot.proof_expiry,
+            ),
             Err(status) => {
                 let kind = match context::validate_query(&self.store.catalog, query, &[]) {
                     Err(error) => error,
@@ -1273,6 +1314,9 @@ impl Server {
         query: &Query,
         snapshot: &Snapshot,
         aliases: &[Alias],
+        basis: String,
+        proofs: &[cache::SharedProof],
+        now: crate::freshness::Timestamp,
     ) -> Result<QueryOutput, QueryError> {
         let alerts = authority.alerts.clone();
         match context::project(
@@ -1285,13 +1329,16 @@ impl Server {
             aliases,
             &self.store.projection,
             self.boundaries(),
+            &basis,
+            proofs,
+            now,
         ) {
-            Ok(response) => Ok(QueryOutput {
+            Ok((response, computed)) => Ok(QueryOutput {
                 response,
                 alerts,
-                principal: authority.principal.clone(),
+                basis,
+                computed,
                 proof_expiry: snapshot.proof_expiry,
-                publication: self.store.revision(),
             }),
             Err(kind) => Err(QueryError { kind, alerts }),
         }
@@ -1325,7 +1372,7 @@ impl Server {
     /// to supply row observations at a specific revision.
     pub fn authorize(&self, caller: &Caller, call: Call<'_>) -> Result<Step, Status> {
         let authority = self.compile(caller, "")?;
-        self.enforce(&authority, call, &[])
+        self.enforce(&authority, call, &[], false)
     }
 
     fn enforce(
@@ -1333,8 +1380,9 @@ impl Server {
         authority: &Authority,
         call: Call<'_>,
         aliases: &[Alias],
+        phased: bool,
     ) -> Result<Step, Status> {
-        match self.dispatch(authority, call, aliases) {
+        match self.dispatch(authority, call, aliases, phased) {
             Ok(step) => Ok(step),
             Err(mut status) => {
                 status.alerts = authority.alerts.clone();
@@ -1348,6 +1396,7 @@ impl Server {
         caller: &Authority,
         call: Call<'_>,
         aliases: &[Alias],
+        phased: bool,
     ) -> Result<Step, Status> {
         let domain = String::from(self.domain());
         if !alias::Aliases::Verified(aliases).valid_for_catalog(&self.store.catalog) {
@@ -1383,7 +1432,8 @@ impl Server {
         ) else {
             return Err(Status::denied(&domain, &key, &empty));
         };
-        Pending::prepare(self, caller, method, plan)
+        let deferred = flow::Deferred::of(phased, &plan, self, caller, call, aliases);
+        Pending::prepare(self, caller, method, plan, deferred)
     }
 }
 

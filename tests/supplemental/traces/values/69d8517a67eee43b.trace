@@ -1,4 +1,0 @@
-policy::Selector::class "" Delete
-= (Selector (Exact "") (Class Delete))
-alias::Visibility::Clone::clone OwnResource
-= OwnResource

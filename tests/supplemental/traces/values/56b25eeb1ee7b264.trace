@@ -1,0 +1,2 @@
+client::Rejection::Debug::fmt Expired []
+= (pair (Ok unit) ["Expired"])

@@ -19,18 +19,13 @@ struct Caller {
     digest: String,
 }
 
-struct Proof {
-    slot: usize,
-    /// Whether the host described its dependencies truthfully.
-    honest: bool,
-}
-
 struct World<'a> {
     api: &'a Api,
     style: Style,
     server: usize,
     callers: Vec<Caller>,
-    proofs: Vec<Proof>,
+    /// What a cache holds, by slot.
+    proofs: Vec<usize>,
     counter: u64,
 }
 
@@ -40,10 +35,8 @@ struct Ask {
     query: Val,
     aliases: Val,
     snapshot: Val,
-    dependencies: Val,
-    proof_expiry: Timestamp,
-    session_expiry: Timestamp,
-    honest: bool,
+    digest: Val,
+    expires: Timestamp,
 }
 
 /// The call that makes a caller, without its session.
@@ -60,7 +53,12 @@ fn snapshot(choices: &mut Choices<'_>, counter: u64, proof: Timestamp, session: 
             [val(revision), Val::Num(1), con(state, [])],
         )
     } else {
-        con("freshness::Source::current", [val(revision.to_token())])
+        let token = val(revision.to_token());
+        if choices.rarely(6) {
+            con("freshness::Source::current", [token])
+        } else {
+            con("freshness::Source::current_at", [token, val(revision)])
+        }
     };
     con("Snapshot", [source, val(proof), val(session)])
 }
@@ -125,15 +123,13 @@ impl World<'_> {
         session
             .call("server::Server::pin", args.clone())
             .args("Ok")?;
-        // A host that reuses a digest or a revision breaks its own duty, and
-        // nothing then promises a right answer, only the same one everywhere.
-        let honest = !choices.rarely(8);
-        let digest = if honest {
-            caller.digest.as_str()
-        } else {
+        // A host that forgets something in its digest gets right answers too,
+        // as long as the caller and the policy themselves say what changed.
+        let digest = if choices.rarely(4) {
             choices.pick(&["same", ""])
+        } else {
+            caller.digest.as_str()
         };
-        let revision = Revision::new("a", 1, self.counter).expect("a valid revision");
         let (proof_expiry, session_expiry) = if choices.rarely(4) {
             (time(choices), time(choices))
         } else {
@@ -144,10 +140,8 @@ impl World<'_> {
             query: val(self.query(choices)),
             aliases: self.aliases(choices),
             snapshot: snapshot(choices, self.counter, proof_expiry, session_expiry),
-            dependencies: con("Dependencies", [val(revision), text(digest)]),
-            proof_expiry,
-            session_expiry,
-            honest,
+            digest: text(digest),
+            expires: proof_expiry.earlier(session_expiry),
         })
     }
 
@@ -155,22 +149,19 @@ impl World<'_> {
         let Some(ask) = self.ask(choices, session) else {
             return;
         };
-        let key = [
+        let call = [
             ask.pin.clone(),
             ask.query.clone(),
+            ask.snapshot.clone(),
             ask.aliases.clone(),
-            ask.dependencies.clone(),
         ];
-        let key = session.call("server::Pin::cache_key", key);
-        let fresh = session.call(
-            "server::Pin::query_with_aliases",
-            [
-                ask.pin.clone(),
-                ask.query.clone(),
-                ask.snapshot.clone(),
-                ask.aliases.clone(),
-            ],
-        );
+        let mut keyed = call.to_vec();
+        keyed.push(ask.digest.clone());
+        let keys = session.call("server::Pin::cache_keys", keyed);
+        let Val::List(keys) = keys else {
+            unreachable!("keys are a list")
+        };
+        let fresh = session.call("server::Pin::query_with_aliases", call.clone());
         if ask.aliases == Val::List(Vec::new()) {
             let args = [ask.pin.clone(), ask.query.clone(), ask.snapshot.clone()];
             let plain = session.call("server::Pin::query_permission_contexts", args);
@@ -190,77 +181,62 @@ impl World<'_> {
             direct.assert_same(&fresh, "a server and its pin differ");
         }
         let expires = session.call("context::Snapshot::expires", [ask.snapshot.clone()]);
-        assert_eq!(expires, val(ask.proof_expiry.earlier(ask.session_expiry)));
-        // Usually the entry under this key, as a cache would find it.
-        let known = self.proofs.iter().rev().find(|proof| {
-            let Some([key]) = key.args("some") else {
-                return false;
-            };
-            session
-                .get::<authz::server::cache::SharedProof>(proof.slot)
-                .is_some_and(|proof| text(proof.key()) == *key)
-        });
-        let proof = match known {
-            Some(proof) if !choices.rarely(6) => Some(proof),
-            _ if self.proofs.is_empty() => None,
-            _ => Some(&self.proofs[choices.below(self.proofs.len())]),
+        assert_eq!(expires, val(ask.expires));
+        // Usually what a cache finds under these keys, and sometimes the rest.
+        let entry = |session: &Session, slot: usize| {
+            let proof = session.get::<authz::server::cache::SharedProof>(slot);
+            proof.map(|proof| (text(&proof.key()), proof.expires()))
         };
-        if let Some(proof) = proof {
-            let now = if choices.rarely(3) {
-                time(choices)
-            } else {
-                deadline(50)
-            };
-            let served = session.call(
-                "server::Pin::restamp",
-                [
-                    ask.pin.clone(),
-                    Val::Slot(proof.slot),
-                    ask.query.clone(),
-                    ask.aliases.clone(),
-                    ask.snapshot.clone(),
-                    ask.dependencies.clone(),
-                    val(now),
-                ],
-            );
-            let hit = matches!(served.args("Ok"), Some([hit]) if hit.args("some").is_some());
-            session.saw(format!(
-                "restamp/{}",
-                if hit {
-                    "hit"
-                } else if served.args("Ok").is_some() {
-                    "miss"
-                } else {
-                    "error"
-                }
-            ));
-            if hit {
-                let expires = expiry(&served).expect("a response has a deadline");
-                let bound = ask.proof_expiry.earlier(ask.session_expiry);
-                assert!(
-                    expires.earlier(bound) == expires,
-                    "a hit extends a deadline"
-                );
-                assert!(!expires.is_expired_at(now), "a hit has expired");
-                if proof.honest && ask.honest {
-                    assert_eq!(
-                        response(&served),
-                        response(&fresh),
-                        "a hit differs from a fresh answer"
-                    );
-                }
-            }
-        }
-        let Some(output) = fresh.slot() else { return };
-        let made = session.call(
-            "server::QueryOutput::shared_proof",
-            [Val::Slot(output), ask.dependencies.clone()],
+        let everything = choices.rarely(6);
+        let held: Vec<_> = self
+            .proofs
+            .iter()
+            .filter(|slot| {
+                let fits = entry(session, **slot).is_some_and(|(key, _)| keys.contains(&key));
+                (fits || everything) && !choices.rarely(6)
+            })
+            .copied()
+            .collect();
+        let now = if choices.rarely(3) {
+            time(choices)
+        } else {
+            deadline(50)
+        };
+        let slots = held.iter().map(|slot| Val::Slot(*slot)).collect();
+        let mut served = call.to_vec();
+        served.push(con(
+            "Reuse",
+            [ask.digest.clone(), Val::List(slots), val(now)],
+        ));
+        let served = session.call("server::Pin::query_with_proofs", served);
+        let hit = held.iter().any(|slot| {
+            entry(session, *slot)
+                .is_some_and(|(key, expires)| keys.contains(&key) && !expires.is_expired_at(now))
+        });
+        let Some(output) = served.slot() else {
+            served.assert_same(&fresh, "a cache changes an error");
+            session.saw("proofs/error".into());
+            return;
+        };
+        session.saw(format!("proofs/{}", if hit { "hit" } else { "miss" }));
+        assert_eq!(
+            response(&served),
+            response(&fresh),
+            "a hit differs from a fresh answer"
         );
-        if let Some(slot) = made.slot() {
-            self.proofs.push(Proof {
-                slot,
-                honest: ask.honest,
-            });
+        let expires = expiry(&served).expect("a response has a deadline");
+        assert!(
+            expires.earlier(ask.expires) == expires,
+            "a hit extends a deadline"
+        );
+        assert!(hit || expires == ask.expires, "nothing shortens a deadline");
+        let made = session.call("server::QueryOutput::shared_proofs", [Val::Slot(output)]);
+        if let Val::List(made) = made {
+            for proof in made.iter().filter_map(Val::slot) {
+                let clone = "server::cache::SharedProof::Clone::clone";
+                let copy = session.call(clone, [Val::Slot(proof)]).slot();
+                self.proofs.extend(copy);
+            }
         }
         session.call("server::QueryOutput::into_parts", [Val::Slot(output)]);
     }

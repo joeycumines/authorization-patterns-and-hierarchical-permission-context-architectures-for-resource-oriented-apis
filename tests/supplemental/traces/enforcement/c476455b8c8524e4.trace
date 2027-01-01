@@ -1,0 +1,24 @@
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Err MissingHandler)
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #1)
+store::Store::new #1 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read)) (Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read))])))] [] [(Boundary "widgets.list" (Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")]))] [] [] []) Declarations
+= (Err InvalidPrivacy)
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #2)
+server::Server::new #2 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [(Boundary "widgets.get" (Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team") (Literal "widgets") (Id "widget")]))] [] [] [])
+= (Err NotAdditive)
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #3)
+store::Store::new #3 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))])))] [] [] [(VisibleParent "alice" (Name "" [])) (VisibleParent "alice" (Name "" []))] [] []) Declarations
+= (Err InvalidScope)
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #4)
+store::Store::new #4 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector (Exact "widgets.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))])))] [] [] [] [] ["widgets.example/Widget" "widgets.example/service"]) Declarations
+= (Err InvalidResourceType)
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #5)
+server::Server::new #5 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Err MissingHandler)

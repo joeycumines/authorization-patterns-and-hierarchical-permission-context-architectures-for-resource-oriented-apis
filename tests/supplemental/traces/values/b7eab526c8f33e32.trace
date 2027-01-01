@@ -1,6 +1,0 @@
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-context::Group::Clone::clone (Group (Resource (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) 1 Conditional [Root Root])
-= (Group (Resource (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) 1 Conditional [Root Root])

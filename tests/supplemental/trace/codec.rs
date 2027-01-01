@@ -5,8 +5,8 @@
 use super::objects::{Fresh, Objects};
 use super::val::{Val, con, fixture};
 use authz::client::{
-    AliasHint, ClientError, Features, Offer, Receipt, RefreshAction, Rejection, Retention,
-    Unavailable, Verdict,
+    AliasHint, ClientError, Delivery, Features, Offer, Receipt, RefreshAction, Rejection,
+    Retention, Unavailable, Verdict,
 };
 use authz::context::{
     Context, ContextError, Group, KeySet, Kind, Profile, Projection, Query, Response, Scope,
@@ -25,8 +25,8 @@ use authz::policy::{
 };
 use authz::request::{Address, EncodedCall, Encoding, GatewayError, GatewayRequest, HttpMethod};
 use authz::server::{
-    Alias, Code, Evidence, Handlers, Obligation, Observation, Presence, QueryError, ResolvedGrants,
-    Visibility,
+    Alias, Code, Evidence, Handlers, Obligation, Observation, PolicyOutcome, Presence, QueryError,
+    ResolvedGrants, Visibility,
 };
 use authz::{Atom, Name, NameError, Pattern, PatternError, Region, RegionError};
 
@@ -115,6 +115,12 @@ impl Enc for &Vec<u8> {
 }
 /// Bytes, the fixture that holds them, `cat` of several or `repeat` of one.
 pub struct Body(pub Vec<u8>);
+
+impl Dec for Vec<u8> {
+    fn dec(value: &Val, _: &mut Objects) -> Result<Self, String> {
+        Body::read(value)
+    }
+}
 impl Body {
     fn read(value: &Val) -> Result<Vec<u8>, String> {
         if let Some(parts) = value.args("cat") {
@@ -440,10 +446,14 @@ values! {
         Rejection::Expired {}, Rejection::StaleFloor {},
     }
     Receipt {
-        Receipt::Ignored {}, Receipt::Cleared { 0: a }, Receipt::Incomplete { discarded: a },
+        Receipt::Ignored {}, Receipt::Unchanged {}, Receipt::Cleared { 0: a }, Receipt::Incomplete { discarded: a },
         Receipt::Rejected { 0: a }, Receipt::Accepted { refresh: a, discarded: b },
     }
     Retention { Retention::Single {}, Retention::Multi {} }
+    Delivery {
+        Delivery::RawBytes { encoding: a, bytes: b }, Delivery::Typed { 0: a },
+        Delivery::Malformed {}, Delivery::TransportError {}, Delivery::Cancelled {},
+    }
     Features { Features::Core {}, Features::FieldGuards {} }
 
     AlertKind {
@@ -562,14 +572,17 @@ values! {
         Obligation::FilterParents { key: a, candidates: b },
         Obligation::FilterItems { key: a, patterns: b },
         Obligation::Destination { parent: a, id: b, patterns: c, item: d },
-        Obligation::PartialBatch {}, Obligation::HandlerPolicy { 0: a },
+        Obligation::BatchAliases {}, Obligation::PartialBatch {}, Obligation::HandlerPolicy { 0: a },
         Obligation::DeploymentPolicy { 0: a },
     }
     Evidence {
-        Evidence::Row { 0: a }, Evidence::Policy { name: a, revision: b, allowed: c },
+        Evidence::Row { 0: a }, Evidence::Policy { name: a, revision: b, outcome: c },
         Evidence::Matches { revision: a, rows: b }, Evidence::Parents { revision: a, rows: b },
         Evidence::Items { revision: a, rows: b }, Evidence::Destination { 0: a },
         Evidence::Batch { revision: a, failures: b },
+    }
+    PolicyOutcome {
+        PolicyOutcome::Allowed {}, PolicyOutcome::Denied { permission: a, resource: b },
     }
     #[output]
     QueryError { QueryError { kind: a, alerts: b } }

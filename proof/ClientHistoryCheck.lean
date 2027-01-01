@@ -109,6 +109,33 @@ kernel_reduction same_snapshot : matching = .ok (.complete (initial .Multi)
   (.Rejected .Malformed,mergedWait)
   {mergedWait with invalid_through := three,history := ⟨[],by decide⟩})
 
+/-! What a fetch comes to. One that ends without a reply leaves what the client holds alone. A reply that cannot be
+    read costs a client with a single snapshot that snapshot, and one with several nothing. The ticket of a single
+    snapshot answers once. The snapshot it brings replaces the one that was held, under a slot of its own. -/
+def finished (start : client.Client) (mode : client.Retention) (delivery : client.Delivery) : Result (Receipt × Receipt) := do
+  let first ← client.Client.finish start (ticket mode three (some t%"t")) delivery now
+  return (first,← client.Client.finish first.2 (ticket mode three (some t%"t")) delivery now)
+def raw (bytes : Slice Std.U8) : client.Delivery := .RawBytes .Protobuf bytes
+/-- The reply above, with a profile that this client does not know. -/
+def later := b%"\x0a\x01s\x12\x03\"d\"\x1a\x01a\x22\x01t\x2a\x04\x08\x01\x10\x01\x30\x09\x42\x08\x0a\x02\x0a\x00\x22\x02\x0a\x00"
+def deliveries : List client.Delivery := [.TransportError,.Cancelled,.Malformed,raw b%"\x0a",raw later,
+  .Typed response,raw responsePB,.RawBytes .ProtoJson responseJSON]
+def endings (start : client.Client) (mode : client.Retention) := deliveries.mapM (finished start mode)
+def spent := {waiting with invalid_through := three}
+def renewed := {spent with next_slot := two, history := ⟨[{frame with slot := one}],by decide⟩}
+kernel_reduction single_endings : endings waiting .Single = .ok [
+  ((.Unchanged,spent),(.Ignored,spent)),((.Unchanged,spent),(.Ignored,spent)),
+  ((.Cleared .Malformed,empty),(.Ignored,empty)),((.Cleared .Malformed,empty),(.Ignored,empty)),
+  ((.Cleared .WrongProfile,empty),(.Ignored,empty)),((accepted,renewed),(.Ignored,renewed)),
+  ((accepted,renewed),(.Ignored,renewed)),((accepted,renewed),(.Ignored,renewed))]
+kernel_reduction multi_endings : endings multiWait .Multi = .ok [
+  ((.Unchanged,multiWait),(.Unchanged,multiWait)),((.Unchanged,multiWait),(.Unchanged,multiWait)),
+  ((.Rejected .Malformed,multiWait),(.Rejected .Malformed,multiWait)),
+  ((.Rejected .Malformed,multiWait),(.Rejected .Malformed,multiWait)),
+  ((.Rejected .WrongProfile,multiWait),(.Rejected .WrongProfile,multiWait)),
+  ((accepted,mergedWait),(accepted,mergedWait)),((accepted,mergedWait),(accepted,mergedWait)),
+  ((accepted,mergedWait),(accepted,mergedWait))]
+
 def maximum := {multiLoaded with issued := (⟨18446744073709551615,by decide⟩ : Std.U64)}
 def exhausted := client.Client.dispatch_root maximum
 kernel_reduction exhausted_checked : exhausted = .ok (.Err .GenerationExhausted,maximum)
@@ -300,6 +327,8 @@ kernel_reduction retain_keeps_tickets :
 #print axioms latest_only
 #print axioms stale_floor
 #print axioms same_snapshot
+#print axioms single_endings
+#print axioms multi_endings
 #print axioms exhausted_checked
 #print axioms switched_checked
 #print axioms gap_and_compact
@@ -316,13 +345,15 @@ kernel_reduction retain_keeps_tickets :
 #print axioms compaction_boundaries
 #print axioms retain_keeps_tickets
 run_cmd Lean.Elab.Command.liftTermElabM (AuthzProof.inspectComputations
-  #[``single,``multi,``matching,``exhausted,``switched,``gapSequence,``emptyRoundTrip,
+  #[``single,``multi,``matching,``endings,``exhausted,``switched,``gapSequence,``emptyRoundTrip,
     ``evictStillLive,``evictBothExpired,``retainOne,``retainZero,
     ``emptyRoundTripOffer,``sameTokenEmptyOffer,``coldStartEmpty,
     ``expiredDisjointTail,``mixedExpiryConflict,``compactionBounds,``retainKeepsTickets])
 #reduce (implicits := true) single
 #reduce (implicits := true) multi
 #reduce (implicits := true) matching
+#reduce (implicits := true) endings waiting .Single
+#reduce (implicits := true) endings multiWait .Multi
 #reduce (implicits := true) exhausted
 #reduce (implicits := true) switched
 #reduce (implicits := true) gapSequence

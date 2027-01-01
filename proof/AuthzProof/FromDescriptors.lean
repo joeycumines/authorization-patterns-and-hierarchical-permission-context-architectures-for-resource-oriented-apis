@@ -29,11 +29,13 @@ def Interpreted (i : Installation) :=
 structure Inputs (i : Installation) (caller : server.Caller) : Prop where
   policy : PolicyInput i.policy
   callerData : CallerData caller
+  held : Storage.Addressable 72 i.policy.ceilings.val.length
+  own : Storage.Addressable 72 caller.sites.val.length
   supplied : Storage.Addressable 136 (Storage.supplied caller).val.length
   live : ∀ c, Interpreted i (.Ok c) → Resident c
   simultaneous : ∀ c, Interpreted i (.Ok c) →
     CoResident (match caller.grants with | .Replace _ => Detached i.policy | .Supplement _ => i.policy)
-      c caller.principal caller.credential (Storage.supplied caller).val (StorePrivacy.direct i.mode)
+      c caller.principal caller.credential caller.sites.val (Storage.supplied caller).val (StorePrivacy.direct i.mode)
 
 inductive Outcome (α : Type) where
   | invalidDescriptor (error : descriptor.RegistrationError)
@@ -90,7 +92,7 @@ theorem invocation {i caller} (inputs : Inputs i caller) {c db s}
   obtain ⟨_,_,⟨_,same⟩ | ⟨_,bad⟩⟩ := installed
   case inr => cases bad
   cases same
-  refine ⟨desc,inputs.callerData,inputs.supplied,?_⟩
+  refine ⟨desc,inputs.callerData,inputs.held,inputs.own,inputs.supplied,?_⟩
   have live := inputs.simultaneous c desc
   unfold SelectedPolicy
   cases e : caller.grants <;> rw [e] at live <;> exact live

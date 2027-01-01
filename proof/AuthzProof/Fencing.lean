@@ -68,13 +68,13 @@ def NewReplica (r : freshness.Revision) (current : Std.U64) (state : freshness.R
     core.result.Result freshness.Source freshness.SourceError → Prop :=
   Pick (ValidEpoch r current)
     (fun result => ∃ token actual, (token : Str).bytes.val = TokenBytes r ∧
-      EffectiveReplicaState r current state actual ∧ result = .Ok ⟨token, some ⟨r, actual⟩⟩)
+      EffectiveReplicaState r current state actual ∧ result = .Ok ⟨token, .Replica r actual⟩)
     (· = .Err .InvalidEpoch)
 
 theorem source_replica (r : freshness.Revision) (current : Std.U64) (state : freshness.ReplicaState)
     (room : ValidEpoch r current → (TokenBytes r).length < UScalarTy.Usize.size) :
-    Gives Eq (freshness.Source.impl.replica r current state) (NewReplica r current state) := by
-  unfold freshness.Source.impl.replica
+    Gives Eq (freshness.Source.replica r current state) (NewReplica r current state) := by
+  unfold freshness.Source.replica
   by_cases old : current < r.epoch
   · have bad : ¬ ValidEpoch r current := fun h => Nat.not_lt_of_ge h.1 old
     simp only [old, ite_true]
@@ -109,39 +109,51 @@ def FloorMeaning (input : Option Str) : Floor → Prop :=
         | .malformed => ¬ ∃ r, SpellsRevision text.bytes.val r
         | .reference r => SpellsRevision text.bytes.val r)
 
-def FloorAhead (replica : freshness.Replica) (requested : freshness.Revision) : Prop :=
-  requested.authority = replica.revision.authority ∧
-    (replica.revision.epoch.val < requested.epoch.val ∨
-      (requested.epoch = replica.revision.epoch ∧
-        (replica.state = .FloorUnplaceable ∨ replica.revision.counter.val < requested.counter.val)))
+/-- A replica at `held` in this state has not seen `requested`, or cannot tell. -/
+def FloorAhead (held : freshness.Revision) (state : freshness.ReplicaState) (requested : freshness.Revision) : Prop :=
+  requested.authority = held.authority ∧
+    (held.epoch.val < requested.epoch.val ∨
+      (requested.epoch = held.epoch ∧ (state = .FloorUnplaceable ∨ held.counter.val < requested.counter.val)))
 
 def FenceReply (s : freshness.Source) (canServe : Prop) :
     core.result.Result freshness.SnapshotToken freshness.FenceError → Prop :=
   Pick canServe (· = .Ok s.token) (· = .Err .Unavailable)
 
-def ReplicaFence (s : freshness.Source) (replica : freshness.Replica) :
+def ReplicaFence (s : freshness.Source) (held : freshness.Revision) (state : freshness.ReplicaState) :
     Floor → core.result.Result freshness.SnapshotToken freshness.FenceError → Prop
-  | .absent => FenceReply s (replica.state ≠ .Retired)
+  | .absent => FenceReply s (state ≠ .Retired)
   | .malformed => (· = .Err .InvalidFloor)
-  | .reference floor => FenceReply s (replica.state ≠ .Retired ∧ ¬ FloorAhead replica floor)
+  | .reference floor => FenceReply s (state ≠ .Retired ∧ ¬ FloorAhead held state floor)
 
 def Fenced (s : freshness.Source) (input : Option Str)
     (result : core.result.Result freshness.SnapshotToken freshness.FenceError) : Prop :=
-  match s.replica with
-  | none => result = .Ok s.token
-  | some replica => ∃ floor, FloorMeaning input floor ∧ ReplicaFence s replica floor result
+  match s.standing with
+  | .Current _ => result = .Ok s.token
+  | .Replica held state => ∃ floor, FloorMeaning input floor ∧ ReplicaFence s held state floor result
+
+/-- The revision that a source reports, if it reports one. -/
+def Dated (s : freshness.Source) : Option freshness.Revision :=
+  match s.standing with
+  | .Current revision => revision
+  | .Replica revision _ => some revision
+
+theorem source_revision (s : freshness.Source) : freshness.Source.revision s = .ok (Dated s) := by
+  unfold freshness.Source.revision Dated
+  cases s.standing with
+  | Current r => cases r <;> rfl
+  | Replica _ _ => rfl
 
 theorem source_fence (s : freshness.Source) (floor : Option Str)
     (valid : ∀ text, floor = some text → Utf8Valid text.bytes.val) :
     Gives Eq (freshness.Source.fence s floor) (Fenced s floor) := by
   unfold freshness.Source.fence Fenced
-  cases rep : s.replica with
-  | none => exact ret rfl
-  | some r =>
+  cases rep : s.standing with
+  | Current _ => exact ret rfl
+  | Replica held state =>
     have stateEq (a b : freshness.ReplicaState) :
         ∃ v, freshness.ReplicaState.Insts.CoreCmpPartialEqReplicaState.eq a b = .ok v ∧ (v = true ↔ a = b) := by
       cases a <;> cases b <;> first | exact ⟨true, rfl, by simp⟩ | exact ⟨false, rfl, by simp⟩
-    obtain ⟨retired, retire, isRetired⟩ := stateEq r.state .Retired
+    obtain ⟨retired, retire, isRetired⟩ := stateEq state .Retired
     cases input : floor with
     | none =>
       cases retired <;> simp only [retire, bind_ok, Bool.false_eq_true, ite_false, ite_true] <;>
@@ -173,15 +185,15 @@ theorem source_fence (s : freshness.Source) (floor : Option Str)
           intro q; simpa only [DecodesRevision, Option.some.injEq] using parse (some q)
         have shape (f : Floor) : FloorMeaning (some text) f ↔ f = .reference requested := by
           cases f <;> simp [FloorMeaning, pick_false empty, recognized]
-        obtain ⟨placeable, place, isPlace⟩ := stateEq r.state .FloorUnplaceable
+        obtain ⟨placeable, place, isPlace⟩ := stateEq state .FloorUnplaceable
         have gt (a b : Std.U64) : a > b ↔ b.val < a.val := Iff.rfl
-        have eq : alloc.string.String.eq requested.authority r.revision.authority =
-            .ok (decide (requested.authority = r.revision.authority)) := textEquality _ _
+        have eq : alloc.string.String.eq requested.authority held.authority =
+            .ok (decide (requested.authority = held.authority)) := textEquality _ _
         simp only [eq, bind_ok]
-        by_cases same : requested.authority = r.revision.authority <;>
-          by_cases epochAhead : r.revision.epoch.val < requested.epoch.val <;>
-          by_cases sameEpoch : requested.epoch = r.revision.epoch <;>
-          by_cases counterAhead : r.revision.counter.val < requested.counter.val <;>
+        by_cases same : requested.authority = held.authority <;>
+          by_cases epochAhead : held.epoch.val < requested.epoch.val <;>
+          by_cases sameEpoch : requested.epoch = held.epoch <;>
+          by_cases counterAhead : held.counter.val < requested.counter.val <;>
           cases placeable <;> cases retired <;>
           simp only [Nat.lt_irrefl, same, decide_true, decide_false, retire, place, gt, epochAhead, sameEpoch, counterAhead,
             bind_ok, Bool.false_eq_true, ite_false, ite_true] <;>

@@ -42,17 +42,20 @@ theorem Unmarked.passes {p : Pending} (u : Unmarked p) {st} : ¬ Preflights p (.
 
 /-- A policy that decides elsewhere finds out nothing about the request. It says yes, or the call is refused, or the host is at fault. -/
 theorem policy_answer {p : Pending} {e reply t} (u : Unmarked p) (one : p.tasks.val = [t]) (here : p.cursor.val = 0)
-    (kind : ∃ id, t.work = .HandlerPolicy id ∨ t.work = .DeploymentPolicy id) (denied : IsDenial (some t.denial)) (h : Resumes p e reply) :
+    (kind : ∃ id, t.work = .HandlerPolicy id ∨ t.work = .DeploymentPolicy id) (h : Resumes p e reply) :
     (∃ ready, reply = .Ok (.Ready ready)) ∨ Silent reply := by
   obtain ⟨⟨r, q⟩, ⟨t', at_, ap⟩, go⟩ := h
   rw [one, here] at at_; cases at_
   have told : r = .Ok () ∧ q = p ∨ ∃ st, r = .Err st ∧ ¬ Finding st := by
     have fault {x : ApplyResult} (e : x = HostFault p) : ∃ st, x.1 = .Err st ∧ ¬ Finding st := ⟨_, congrArg Prod.fst e, id⟩
-    have report {name v allowed id} (h : PolicyReport p t id name v allowed (r, q)) : r = .Ok () ∧ q = p ∨ ∃ st, r = .Err st ∧ ¬ Finding st := by
-      rcases h with ⟨_, ⟨_, h⟩ | ⟨_, h⟩⟩ | ⟨_, h⟩
-      · cases h; exact .inl ⟨rfl, rfl⟩
-      · cases h; exact .inr ⟨_, rfl, fun f => f.allowed denied⟩
-      · exact .inr (fault h)
+    have report {name v outcome id} (h : PolicyReport p id name v outcome (r, q)) : r = .Ok () ∧ q = p ∨ ∃ st, r = .Err st ∧ ¬ Finding st := by
+      cases r with
+      | Ok u => exact .inl ⟨rfl, h.passed.2.2.2⟩
+      | Err st =>
+        refine .inr ⟨st, rfl, ?_⟩
+        rcases h.refused.2 with ⟨_, _, _, _, _, _, said⟩ | same
+        · exact fun f => f.allowed (said ▸ ⟨_, _, _, rfl⟩)
+        · exact same ▸ fun f => f
     unfold AppliesFor at ap
     obtain ⟨id, kind | kind⟩ := kind <;> rw [kind] at ap <;> cases e
     all_goals first | exact report ap | exact .inr (fault ap)
@@ -65,7 +68,7 @@ theorem policy_answer {p : Pending} {e reply t} (u : Unmarked p) (one : p.tasks.
   | .Ok (.Pending _), ⟨_, lt, _⟩ => exact absurd (Nat.lt_of_lt_of_eq lt (congrArg List.length one)) (Nat.not_lt_of_le over)
   | .Err _, ⟨_, pre, _⟩ => exact (Unmarked.passes (p := {({q with cursor := i} : Pending) with cursor := j}) u pre).elim
 
-theorem policy_silent {domain id work denial E st rest} (kind : work = .HandlerPolicy id ∨ work = .DeploymentPolicy id) (denied : IsDenial (some denial))
+theorem policy_silent {domain id work denial E st rest} (kind : work = .HandlerPolicy id ∨ work = .DeploymentPolicy id)
     (consumed : Consume Resumes E (.Ok (PolicyWork a domain work denial)) (.Err st) rest) : ¬ Finding st := by
   have ends (st) (h : (∃ ready, (.Err st : Reply) = .Ok (.Ready ready)) ∨ Silent (.Err st)) : ¬ Finding st := by
     rcases h with ⟨_, e⟩ | ⟨_, e, silent⟩ <;> cases e; exact silent
@@ -77,8 +80,8 @@ theorem policy_silent {domain id work denial E st rest} (kind : work = .HandlerP
     generalize out : (.Err st : Reply) = reply at consumed
     cases (show Histories p E reply rest from consumed) with
     | waiting | released => cases out
-    | refused use => cases out; exact ends _ (policy_answer u one here ⟨_, kind⟩ denied use)
-    | advanced use _ => rcases policy_answer u one here ⟨_, kind⟩ denied use with ⟨_, e⟩ | ⟨_, e, _⟩ <;> cases e
+    | refused use => cases out; exact ends _ (policy_answer u one here ⟨_, kind⟩ use)
+    | advanced use _ => rcases policy_answer u one here ⟨_, kind⟩ use with ⟨_, e⟩ | ⟨_, e, _⟩ <;> cases e
 
 /-- Check `c` was granted, or its resource is not there and the caller may know that. -/
 def Checked (s : server.Server) (a : server.Authority) (m : descriptor.Method) (used : List Evidence) (c : request.Check) : Prop :=
@@ -136,8 +139,8 @@ theorem validated_call {call aliases out E st rest} (marks : ∀ m ∈ s.store.c
     unfold Route at routed
     cases disposed : m.disposition <;> rw [disposed] at routed <;> dsimp only at routed
     case Unimplemented => exact (silent routed id).elim
-    case Undeclared => obtain ⟨_, denial, e⟩ := routed; cases e; exact (policy_silent (.inr rfl) (issued_denial denial) consumed found).elim
-    case HandlerPolicy => obtain ⟨_, denial, e⟩ := routed; cases e; exact (policy_silent (.inl rfl) (issued_denial denial) consumed found).elim
+    case Undeclared => obtain ⟨_, _, e⟩ := routed; cases e; exact (policy_silent (.inr rfl) consumed found).elim
+    case HandlerPolicy => obtain ⟨_, _, e⟩ := routed; cases e; exact (policy_silent (.inl rfl) consumed found).elim
     obtain ⟨_, _, ⟨_, _, denial, bad⟩ | ⟨_, bound, binds, prep⟩⟩ := routed
     · exact (silent bad fun f => f.allowed (issued_denial denial)).elim
     cases bound with

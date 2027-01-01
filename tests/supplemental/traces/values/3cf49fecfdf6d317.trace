@@ -1,0 +1,2 @@
+descriptor::register::module::ModuleRpc::Clone::clone (ModuleRpc "a" false NoSideEffects (Place "a" []))
+= (ModuleRpc "a" false NoSideEffects (Place "a" []))

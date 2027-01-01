@@ -1,0 +1,80 @@
+descriptor::Catalog::interpret (cat @"prelude.pb" "\x0a\xe3\x08\x0a\x09gen.proto\x12\x06gen.v1\x1a\x1aauthz/v1/annotations.proto\x1a\x1bauthz/v1/field_guards.proto\x1a\x19google/api/resource.proto\x1a#google/longrunning/operations.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\"\x8f\x01\x0a\x04Team\x12\x0e\x0a\x04name\x18\x01 \x01(\x09B\x00\x12\x0f\x0a\x05title\x18\x02 \x01(\x09B\x00\x12 \x0a\x06detail\x18\x03 \x01(\x0b2\x0e.gen.v1.DetailB\x00:D\xeaAA\x0a\x10gen.example/Team\x12 companies/{company}/teams/{team}*\x05teams2\x04team\"\x81\x01\x0a\x05Thing\x12\x0e\x0a\x04name\x18\x01 \x01(\x09B\x00\x12\x0f\x0a\x05title\x18\x02 \x01(\x09B\x00\x12 \x0a\x06detail\x18\x03 \x01(\x0b2\x0e.gen.v1.DetailB\x00:5\xeaA2\x0a\x11gen.example/Thing\x12\x0ethings/{thing}*\x06things2\x05thing\"\xa8\x01\x0a\x06Widget\x12\x0e\x0a\x04name\x18\x01 \x01(\x09B\x00\x12\x0f\x0a\x05title\x18\x02 \x01(\x09B\x00\x12 \x0a\x06detail\x18\x03 \x01(\x0b2\x0e.gen.v1.DetailB\x00:[\xeaAX\x0a\x12gen.example/Widget\x121companies/{company}/teams/{team}/widgets/{widget}*\x07widgets2\x06widget\"\xe8\x01\x0a\x0bAct0Request\x12#\x0a\x04name\x18\x01 \x01(\x09B\x15\xfaA\x12\x0a\x10gen.example/Team\x12%\x0a\x06parent\x18\x02 \x01(\x09B\x15\xfaA\x12\x12\x10gen.example/Team\x12$\x0a\x05names\x18\x03 \x03(\x09B\x15\xfaA\x12\x0a\x10gen.example/Team\x12\x0e\x0a\x04flag\x18\x04 \x01(\x08B\x00\x12\x1c\x0a\x04body\x18\x05 \x01(\x0b2\x0c.gen.v1.TeamB\x00\x12 \x0a\x16return_partial_success\x18\x06 \x01(\x08B\x00\x12\x17\x0a\x0dallow_missing\x18\x07 \x01(\x08B\x00\"'\x0a\x06Detail\x12\x1d\x0a\x04note\x18\x01 \x01(\x09B\x0f\xda\xf3\x18\x0b\x08\x01\x12\x07setNote\"\x07\x0a\x05Plain\"%\x0a\x08Progress\x12\x19\x0a\x0ffailed_requests\x18\x01 \x01(\x05B\x002\x88\x01\x0a\x07Service\x12j\x0a\x04Act0\x12\x13.gen.v1.Act0Request\x1a\x16.google.protobuf.Empty\"5\xca\xf3\x181\x1a\x12\x08\x01\x12\x06search\x1a\x06parent\x1a\x16\x08\x01\x12\x03get\x1a\x04nameB\x07company\"\x03get\x1a\x11\xd2\xf3\x18\x0d\x0a\x0bgen.exampleb\x06proto3") "gen.v1.Service"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector (Exact "gen.example/Team") (Class Read)) (Selector (Exact "gen.example/Team") (Class Read)) (Selector (Exact "gen.example/Team") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read))])))] [] [(Boundary "teams.search" (Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team")]))] [] [] []) Declarations
+= (Err InvalidPrivacy)
+descriptor::Catalog::interpret (cat @"prelude.pb" "\x0a\xe3\x08\x0a\x09gen.proto\x12\x06gen.v1\x1a\x1aauthz/v1/annotations.proto\x1a\x1bauthz/v1/field_guards.proto\x1a\x19google/api/resource.proto\x1a#google/longrunning/operations.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a google/protobuf/field_mask.proto\"\x8f\x01\x0a\x04Team\x12\x0e\x0a\x04name\x18\x01 \x01(\x09B\x00\x12\x0f\x0a\x05title\x18\x02 \x01(\x09B\x00\x12 \x0a\x06detail\x18\x03 \x01(\x0b2\x0e.gen.v1.DetailB\x00:D\xeaAA\x0a\x10gen.example/Team\x12 companies/{company}/teams/{team}*\x05teams2\x04team\"\x81\x01\x0a\x05Thing\x12\x0e\x0a\x04name\x18\x01 \x01(\x09B\x00\x12\x0f\x0a\x05title\x18\x02 \x01(\x09B\x00\x12 \x0a\x06detail\x18\x03 \x01(\x0b2\x0e.gen.v1.DetailB\x00:5\xeaA2\x0a\x11gen.example/Thing\x12\x0ethings/{thing}*\x06things2\x05thing\"\xa8\x01\x0a\x06Widget\x12\x0e\x0a\x04name\x18\x01 \x01(\x09B\x00\x12\x0f\x0a\x05title\x18\x02 \x01(\x09B\x00\x12 \x0a\x06detail\x18\x03 \x01(\x0b2\x0e.gen.v1.DetailB\x00:[\xeaAX\x0a\x12gen.example/Widget\x121companies/{company}/teams/{team}/widgets/{widget}*\x07widgets2\x06widget\"\xe8\x01\x0a\x0bAct0Request\x12#\x0a\x04name\x18\x01 \x01(\x09B\x15\xfaA\x12\x0a\x10gen.example/Team\x12%\x0a\x06parent\x18\x02 \x01(\x09B\x15\xfaA\x12\x12\x10gen.example/Team\x12$\x0a\x05names\x18\x03 \x03(\x09B\x15\xfaA\x12\x0a\x10gen.example/Team\x12\x0e\x0a\x04flag\x18\x04 \x01(\x08B\x00\x12\x1c\x0a\x04body\x18\x05 \x01(\x0b2\x0c.gen.v1.TeamB\x00\x12 \x0a\x16return_partial_success\x18\x06 \x01(\x08B\x00\x12\x17\x0a\x0dallow_missing\x18\x07 \x01(\x08B\x00\"'\x0a\x06Detail\x12\x1d\x0a\x04note\x18\x01 \x01(\x09B\x0f\xda\xf3\x18\x0b\x08\x01\x12\x07setNote\"\x07\x0a\x05Plain\"%\x0a\x08Progress\x12\x19\x0a\x0ffailed_requests\x18\x01 \x01(\x05B\x002\x88\x01\x0a\x07Service\x12j\x0a\x04Act0\x12\x13.gen.v1.Act0Request\x1a\x16.google.protobuf.Empty\"5\xca\xf3\x181\x1a\x12\x08\x01\x12\x06search\x1a\x06parent\x1a\x16\x08\x01\x12\x03get\x1a\x04nameB\x07company\"\x03get\x1a\x11\xd2\xf3\x18\x0d\x0a\x0bgen.exampleb\x06proto3") "gen.v1.Service"
+= (Ok #1)
+store::Store::new #1 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Declarations
+= (Ok #2)
+server::Server::register #2 (Handlers [] [] ["gen.v1.Service/Act0"] ["gen.v1.Service/Act0"] [] ["owner" "active"]) FailClosed
+= (Ok #3)
+server::Server::domain #3
+= "gen.example"
+server::Server::descriptor_etag #3
+= "\"d90e024e48b0859786ea9a6f4dc9111b28872bf9a5ab8a6352a8e5018f2da20c\""
+server::Server::manifest #3
+= (some "{\"schemaVersion\":1,\"descriptorEtag\":\"\\\"d90e024e48b0859786ea9a6f4dc9111b28872bf9a5ab8a6352a8e5018f2da20c\\\"\",\"service\":\"gen.v1.Service\",\"apiService\":\"gen.example\",\"enabledExtensions\":[],\"resources\":[{\"type\":\"gen.example/Team\",\"plural\":\"teams\",\"patterns\":[\"companies/{company}/teams/{team}\"]},{\"type\":\"gen.example/Thing\",\"plural\":\"things\",\"patterns\":[\"things/{thing}\"]},{\"type\":\"gen.example/Widget\",\"plural\":\"widgets\",\"patterns\":[\"companies/{company}/teams/{team}/widgets/{widget}\"]}],\"keys\":[{\"key\":\"teams.search\",\"resourceType\":\"gen.example/Team\",\"operation\":\"search\",\"accessClass\":\"READ\",\"explicitGrantOnly\":false,\"patterns\":[\"companies/{company}\"]},{\"key\":\"teams.get\",\"resourceType\":\"gen.example/Team\",\"operation\":\"get\",\"accessClass\":\"READ\",\"explicitGrantOnly\":false,\"patterns\":[\"companies/{company}/teams/{team}\"]}],\"methods\":[{\"rpc\":\"gen.v1.Service/Act0\",\"input\":\"gen.v1.Act0Request\",\"disposition\":\"REQUIREMENTS\",\"effect\":\"READ_ONLY\",\"serverStreaming\":false,\"requirements\":[{\"key\":\"teams.search\",\"binding\":{\"target\":{\"parent\":\"parent\"},\"patterns\":[\"companies/{company}\"],\"perItem\":false,\"wildcardVariables\":[]}},{\"key\":\"teams.get\",\"binding\":{\"target\":{\"resource\":\"name\"},\"patterns\":[\"companies/{company}/teams/{team}\"],\"perItem\":false,\"wildcardVariables\":[\"company\"]}}],\"itemFilter\":\"teams.get\"}],\"messages\":[{\"name\":\"gen.v1.Act0Request\",\"mapEntry\":false,\"fields\":[{\"name\":\"name\",\"jsonName\":\"name\",\"kind\":\"STRING\",\"repeated\":false,\"explicit\":false},{\"name\":\"parent\",\"jsonName\":\"parent\",\"kind\":\"STRING\",\"repeated\":false,\"explicit\":false},{\"name\":\"names\",\"jsonName\":\"names\",\"kind\":\"STRING\",\"repeated\":true,\"explicit\":false},{\"name\":\"flag\",\"jsonName\":\"flag\",\"kind\":\"BOOL\",\"repeated\":false,\"explicit\":false},{\"name\":\"body\",\"jsonName\":\"body\",\"kind\":\"MESSAGE\",\"type\":\"gen.v1.Team\",\"repeated\":false,\"explicit\":true},{\"name\":\"return_partial_success\",\"jsonName\":\"returnPartialSuccess\",\"kind\":\"BOOL\",\"repeated\":false,\"explicit\":false},{\"name\":\"allow_missing\",\"jsonName\":\"allowMissing\",\"kind\":\"BOOL\",\"repeated\":false,\"explicit\":false}]},{\"name\":\"gen.v1.Team\",\"mapEntry\":false,\"fields\":[{\"name\":\"name\",\"jsonName\":\"name\",\"kind\":\"STRING\",\"repeated\":false,\"explicit\":false},{\"name\":\"title\",\"jsonName\":\"title\",\"kind\":\"STRING\",\"repeated\":false,\"explicit\":false},{\"name\":\"detail\",\"jsonName\":\"detail\",\"kind\":\"MESSAGE\",\"type\":\"gen.v1.Detail\",\"repeated\":false,\"explicit\":true}]},{\"name\":\"gen.v1.Detail\",\"mapEntry\":false,\"fields\":[{\"name\":\"note\",\"jsonName\":\"note\",\"kind\":\"STRING\",\"repeated\":false,\"explicit\":false}]}],\"enums\":[]}")
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #5)
+&server::Server::pin #3 #4 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::authorize (server::Server::pin #3 #4 "r1") (Call "gen.v1.Service/Act0" Protobuf "\x0a\x14companies/-/teams/B2\x12\x0bcompanies/A*\x15\x0a\x13companies/A/teams/B0\x01")
+= (Ok (Pending (new #6 (Pending (Resolve "teams.get" (Pattern [(Literal "companies") (Id "company") (Literal "teams") (Literal "B2")])) "r1" "alice/s1" [] (some (Plan [(Check (Permission "teams.search" "gen.example/Team" "search" Read false) (Parent "parent") (Concrete (Name "companies/A" ["companies" "A"])) "companies/A" "teams.search" false) (Check (Permission "teams.get" "gen.example/Team" "get" Read false) (Resource "name") (Wildcard (Pattern [(Literal "companies") (Id "company") (Literal "teams") (Literal "B2")])) "companies/-/teams/B2" "teams.get" false)] none [] 0 false false none)) (some [(Name "companies/A" ["companies" "A"])]) [] none))))
+&request::Plan::item_checks (server::flow::Pending::plan #6) 0
+= none
+&request::Plan::item_target (server::flow::Pending::plan #6) 0
+= none
+request::Check::Clone::clone (at (request::Plan::checks (server::flow::Pending::plan #6)) 0)
+= (Check (Permission "teams.search" "gen.example/Team" "search" Read false) (Parent "parent") (Concrete (Name "companies/A" ["companies" "A"])) "companies/A" "teams.search" false)
+server::flow::Pending::resume #6 (Matches "r1" [])
+= (Ok (Pending (new #7 (Pending (FilterItems "teams.get" [(Pattern [(Literal "companies") (Id "company") (Literal "teams") (Id "team")])]) "r1" "alice/s1" [] (some (Plan [(Check (Permission "teams.search" "gen.example/Team" "search" Read false) (Parent "parent") (Concrete (Name "companies/A" ["companies" "A"])) "companies/A" "teams.search" false) (Check (Permission "teams.get" "gen.example/Team" "get" Read false) (Resource "name") (Wildcard (Pattern [(Literal "companies") (Id "company") (Literal "teams") (Literal "B2")])) "companies/-/teams/B2" "teams.get" false)] none [] 0 false false none)) (some [(Name "companies/A" ["companies" "A"])]) [] none))))
+&request::Plan::item_checks (server::flow::Pending::plan #7) 0
+= none
+&request::Plan::item_target (server::flow::Pending::plan #7) 0
+= none
+request::Check::Clone::clone (at (request::Plan::checks (server::flow::Pending::plan #7)) 0)
+= (Check (Permission "teams.search" "gen.example/Team" "search" Read false) (Parent "parent") (Concrete (Name "companies/A" ["companies" "A"])) "companies/A" "teams.search" false)
+server::flow::Pending::demand_for #7 (Name "companies/A/teams/B" ["companies" "A" "teams" "B"])
+= (some (new #8 (Demand (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) [] [])))
+server::point::Demand::Clone::clone #8
+= (new #9 (Demand (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) [] []))
+policy::Facts::unknown
+= #10
+policy::Facts::predicate_result !10 "owner" true
+= unit
+policy::Facts::predicate_result !10 "active" true
+= unit
+server::flow::Pending::demand_for #7 (Name "companies/A/teams/B2" ["companies" "A" "teams" "B2"])
+= (some (new #11 (Demand (Name "companies/A/teams/B2" ["companies" "A" "teams" "B2"]) [] [])))
+server::point::Demand::Clone::clone #11
+= (new #12 (Demand (Name "companies/A/teams/B2" ["companies" "A" "teams" "B2"]) [] []))
+server::flow::Pending::demand_for #7 (Name "companies/C/teams/B" ["companies" "C" "teams" "B"])
+= (some (new #13 (Demand (Name "companies/C/teams/B" ["companies" "C" "teams" "B"]) [] [])))
+server::point::Demand::Clone::clone #13
+= (new #14 (Demand (Name "companies/C/teams/B" ["companies" "C" "teams" "B"]) [] []))
+policy::Facts::unknown
+= #15
+policy::Facts::predicate_result !15 "owner" true
+= unit
+policy::Facts::predicate_result !15 "active" true
+= unit
+server::flow::Pending::demand_for #7 (Name "companies/A/teams/me" ["companies" "A" "teams" "me"])
+= (some (new #16 (Demand (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]) [] [])))
+server::point::Demand::Clone::clone #16
+= (new #17 (Demand (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]) [] []))
+policy::Facts::unknown
+= #18
+policy::Facts::predicate_result !18 "owner" true
+= unit
+policy::Facts::predicate_result !18 "active" true
+= unit
+server::flow::Pending::resume #7 (Items "r1" [(Observation (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) "r1" (Member #10)) (Observation (Name "companies/A/teams/B2" ["companies" "A" "teams" "B2"]) "r1" Absent) (Observation (Name "companies/C/teams/B" ["companies" "C" "teams" "B"]) "r1" (Member #15)) (Observation (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]) "r1" (Member #18))])
+= (Err (new #19 (Status NotFound "Resource not found." "NOT_FOUND" "gen.example" "" "" [] [])))
+server::Status::Clone::clone #19
+= (new #20 (Status NotFound "Resource not found." "NOT_FOUND" "gen.example" "" "" [] []))
+server::Status::Debug::fmt #19 []
+= (pair (Ok unit) ["NotFound"])
+server::Status::Display::fmt #19 []
+= (pair (Ok unit) ["Resource not found."])

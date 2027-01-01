@@ -1,0 +1,4 @@
+context::ContextError::Clone::clone UnknownProfile
+= UnknownProfile
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic UnsupportedEdition (Place "a" []))
+= (Diagnostic UnsupportedEdition (Place "a" []))

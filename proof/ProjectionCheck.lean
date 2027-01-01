@@ -44,7 +44,7 @@ inductive Answer where
 
 def seconds (n : Nat)  : freshness.Timestamp :=
   ⟨UScalar.hcast .I64 (UScalar.wrap .U64 n),⟨0,by decide⟩⟩
-def snapshot : context.Snapshot := ⟨⟨t%"t1",none⟩,seconds 2000,seconds 1500⟩
+def snapshot : context.Snapshot := ⟨⟨t%"t1",.Current none⟩,seconds 2000,seconds 1500⟩
 
 def teams : Slice policy.document.VisibleParent := ⟨[⟨t%"alice",outer⟩,⟨t%"alice",other⟩],by decide⟩
 def ask (mode : context.Projection) (query : context.Query)
@@ -68,8 +68,11 @@ def none_ : Slice context.Scope := ⟨[],by decide⟩
 def hole (n : name.Name) : Slice context.Scope := ⟨[.Resource n],by change 1 < UScalarTy.Usize.size; decide⟩
 def self (n : name.Name) : Slice name.Name := ⟨[n],by change 1 < UScalarTy.Usize.size; decide⟩
 def stamp : context.Stamp := ⟨t%"widgets.example",Suite.expectedTag,t%"alice/1",t%"t1",seconds 1500⟩
-def reply (profile : context.Profile) (sets : Slice context.KeySet) (contexts : Slice context.Context) : Answer :=
-  .answer (.Ok ⟨⟨stamp,profile,sets,contexts,⟨0,by decide⟩⟩,⟨[],by decide⟩,t%"alice",seconds 2000,⟨0,by decide⟩⟩)
+/-- Every context is computed, since no proof was handed in. -/
+def first : Slice Std.Usize := ⟨[⟨0,by decide⟩],by change 1 < UScalarTy.Usize.size; decide⟩
+def both : Slice Std.Usize := ⟨[⟨0,by decide⟩,⟨1,by decide⟩],by change 2 < UScalarTy.Usize.size; decide⟩
+def reply (profile : context.Profile) (sets : Slice context.KeySet) (contexts : Slice context.Context) (computed : Slice Std.Usize := both) : Answer :=
+  .answer (.Ok ⟨⟨stamp,profile,sets,contexts,⟨0,by decide⟩⟩,⟨[],by decide⟩,t%"",computed,seconds 2000⟩)
 
 /-- §3.6 at the root: `get` turns to DENY at team C, `inspect` to CONDITIONAL at
     team B, and `compare` may be private below, so it is absent. The widget's
@@ -109,7 +112,7 @@ def cappedReply : Answer := reply .ScopedClaims
   ⟨[⟨⟨1,by decide⟩,one t%"widgets.list"⟩,⟨⟨2,by decide⟩,⟨unheld,by change 10 < UScalarTy.Usize.size; decide⟩⟩],
     by change 2 < UScalarTy.Usize.size; decide⟩
   ⟨[⟨root,self root,⟨[⟨.Root,⟨1,by decide⟩,.Allow,none_⟩,⟨.Root,⟨2,by decide⟩,.Deny,none_⟩],
-      by change 2 < UScalarTy.Usize.size; decide⟩,true⟩],by change 1 < UScalarTy.Usize.size; decide⟩
+      by change 2 < UScalarTy.Usize.size; decide⟩,true⟩],by change 1 < UScalarTy.Usize.size; decide⟩ first
 
 def refusals : Result (List Answer) := do
   return [

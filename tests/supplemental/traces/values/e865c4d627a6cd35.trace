@@ -1,4 +1,0 @@
-descriptor::RegistrationError::Clone::clone InvalidPattern
-= InvalidPattern
-descriptor::RegistrationError::Clone::clone ConflictingResource
-= ConflictingResource

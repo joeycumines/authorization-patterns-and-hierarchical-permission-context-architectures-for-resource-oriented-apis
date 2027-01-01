@@ -2282,6 +2282,112 @@ fn a_client_needs_a_logical_service_and_a_session() {
     );
 }
 
+/// A whole snapshot that allows one key everywhere.
+fn root_reply(token: &str) -> Response {
+    let keys = vec![text("widgets.get")];
+    let everywhere = group(Scope::Root, 1, Kind::Allow, vec![]);
+    response(
+        stamp("s", token, "e", 200),
+        Profile::GrantShaped,
+        vec![KeySet { id: 1, keys }],
+        vec![context(&Name::root(), vec![everywhere])],
+    )
+}
+
+#[test]
+fn a_fetch_ends_the_same_however_its_reply_is_given() {
+    use authz::client::Delivery;
+    use authz::request::Encoding;
+    let now = ts(100, 0);
+    let sent = root_reply("1");
+    let raw = [
+        (Encoding::Protobuf, sent.encode_protobuf()),
+        (Encoding::ProtoJson, sent.encode_protojson()),
+    ];
+    let raw = raw.map(|(encoding, bytes)| Delivery::RawBytes { encoding, bytes });
+    for mode in [Retention::Single, Retention::Multi] {
+        for delivery in raw.iter().cloned().chain([Delivery::Typed(sent.clone())]) {
+            let mut client = Client::new(widgets_catalog(), "s1", mode).unwrap();
+            let (_, ticket) = client.dispatch_root().unwrap();
+            assert!(client.finish(ticket, delivery, now).accepted());
+            assert!(client.at(now).allowed_keys(&nm(CHILD)).is_some());
+        }
+    }
+}
+
+#[test]
+fn a_fetch_without_a_reply_leaves_the_evidence_until_it_expires() {
+    use authz::client::{Delivery, Receipt};
+    let now = ts(100, 0);
+    for mode in [Retention::Single, Retention::Multi] {
+        for ended in [Delivery::TransportError, Delivery::Cancelled] {
+            let mut client = Client::new(widgets_catalog(), "s1", mode).unwrap();
+            let (_, ticket) = client.dispatch_root().unwrap();
+            let sent = Delivery::Typed(root_reply("1"));
+            assert!(client.finish(ticket, sent, now).accepted());
+
+            let (_, ticket) = client.dispatch_root().unwrap();
+            assert!(matches!(
+                client.finish(ticket, ended.clone(), now),
+                Receipt::Unchanged
+            ));
+            assert!(client.at(now).allowed_keys(&nm(CHILD)).is_some());
+            assert!(client.at(ts(10_000, 0)).allowed_keys(&nm(CHILD)).is_none());
+            let (query, late) = client.dispatch_root().unwrap();
+            assert_eq!(query.floor.as_deref(), Some("1"));
+
+            // The end of a fetch that no longer counts is not news.
+            client.invalidate();
+            assert!(matches!(client.finish(late, ended, now), Receipt::Ignored));
+        }
+    }
+}
+
+#[test]
+fn a_body_that_cannot_be_read_clears_a_single_snapshot() {
+    use authz::client::{Delivery, Receipt, Rejection};
+    use authz::request::Encoding;
+    let now = ts(100, 0);
+    let mut unknown = root_reply("2").encode_protobuf();
+    // `profile` is the last value of the field. No profile has the number 9.
+    unknown.extend([0x30, 9]);
+    let cases = [
+        (Encoding::Protobuf, unknown, Rejection::WrongProfile),
+        (Encoding::Protobuf, vec![0x0a, 9], Rejection::Malformed),
+        (Encoding::ProtoJson, b"{".to_vec(), Rejection::Malformed),
+        (Encoding::ProtoJson, vec![b'"', 0xff], Rejection::Malformed),
+        (
+            Encoding::ProtoJson,
+            vec![b' '; (4 << 20) + 1],
+            Rejection::Malformed,
+        ),
+    ];
+    for (encoding, bytes, reason) in cases {
+        for mode in [Retention::Single, Retention::Multi] {
+            let mut client = Client::new(widgets_catalog(), "s1", mode).unwrap();
+            let (_, ticket) = client.dispatch_root().unwrap();
+            let sent = Delivery::Typed(root_reply("1"));
+            assert!(client.finish(ticket, sent, now).accepted());
+
+            let (_, ticket) = client.dispatch_root().unwrap();
+            let bytes = bytes.clone();
+            let end = client.finish(ticket, Delivery::RawBytes { encoding, bytes }, now);
+            let is_kept = client.at(now).allowed_keys(&nm(CHILD)).is_some();
+            match mode {
+                Retention::Single => assert!(!is_kept && is(end, Receipt::Cleared(reason))),
+                Retention::Multi => assert!(is_kept && is(end, Receipt::Rejected(reason))),
+            }
+        }
+    }
+    fn is(one: Receipt, other: Receipt) -> bool {
+        match (one, other) {
+            (Receipt::Cleared(one), Receipt::Cleared(other))
+            | (Receipt::Rejected(one), Receipt::Rejected(other)) => one == other,
+            _ => false,
+        }
+    }
+}
+
 #[test]
 fn refreshing_the_catalog_drops_evidence_and_keeps_the_floor() {
     use authz::client::Receipt;

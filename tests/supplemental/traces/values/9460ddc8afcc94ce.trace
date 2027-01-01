@@ -1,4 +1,0 @@
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-client::Receipt::Clone::clone (Rejected WrongProfile)
-= (Rejected WrongProfile)

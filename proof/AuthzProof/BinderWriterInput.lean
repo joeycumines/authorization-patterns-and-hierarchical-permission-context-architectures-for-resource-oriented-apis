@@ -244,7 +244,7 @@ private theorem append_mask_values_runs (pf : request.Field)
       | Bytes bs =>
         rw [hv] at hmv
         rcases hmv with ⟨_, t, _, eq⟩ | ⟨_, eq⟩
-        · rw [eq, List.length_append, List.length_singleton]; exact Nat.le_refl _
+        · exact Nat.le_of_eq (by rw [eq, List.length_append, List.length_singleton])
         · rw [eq]; omega
     have j1_room : j.val + 1 < UScalarTy.Usize.size := by have := pf.values.bound; omega
     have inc : (j + (⟨1, by decide⟩ : Std.Usize) : Result Std.Usize) = .ok ⟨j.val + 1, j1_room⟩ :=
@@ -312,7 +312,7 @@ private theorem append_mask_paths_runs (row : request.Row) (paths : alloc.vec.Ve
           | Word _ | Message _ => change mid = acc at hv; rw [hv]; omega
           | Bytes bs =>
             rcases hv with ⟨_, t, _, eq⟩ | ⟨_, eq⟩
-            · rw [eq, List.length_append, List.length_singleton]; exact Nat.le_refl _
+            · exact Nat.le_of_eq (by rw [eq, List.length_append, List.length_singleton])
             · rw [eq]; omega
         simp only [List.length_cons]; omega
     have hlen := grow _ _ _ (by simpa using hvals)

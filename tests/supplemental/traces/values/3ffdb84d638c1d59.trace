@@ -1,0 +1,4 @@
+request::gateway::GatewayError::Clone::clone NoRoute
+= NoRoute
+request::gateway::GatewayError::Clone::clone InvalidTemplate
+= InvalidTemplate

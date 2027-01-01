@@ -11,9 +11,10 @@ open Gives Expansion
 
 abbrev GrantCursor := core.slice.iter.Iter policy.Grant × Acc
 
-abbrev sessionBody (c : descriptor.Catalog) (p : Policy) (who : Str) (cred : policy.Ceiling)
+abbrev sessionBody (c : descriptor.Catalog) (p : Policy) (sites : Slice policy.ScopedCeiling) (who : Str) (cred : policy.Ceiling)
     (direct : Bool) (t : GrantCursor) :=
-  policy.expand.effective_grants_loop.body c p who cred direct t.1 t.2.1 t.2.2
+  policy.expand.effective_grants_loop1.body c p.roles p.bindings p.memberships p.boundaries p.visible_parents
+    p.ceilings p.as_written_types who cred direct sites t.1 t.2.1 t.2.2
 
 def Supplied (g : policy.Grant) := Canonical g.scope ∧ Ceiling.Strings g.ceiling
 
@@ -29,8 +30,8 @@ theorem established {p c who direct g rules rule notes out}
 
 def KeyCells (v : Rules) := (v.val.map fun r => r.keys.val.length).sum
 
-theorem grows {p c who cred direct state g out}
-    (h : SessionStep p c who cred direct state g (.Ok out)) :
+theorem grows {p sites c who cred direct state g out}
+    (h : SessionStep p sites c who cred direct state g (.Ok out)) :
     out.2.val.length = state.2.val.length + 1 ∧
       out.1.val.length + KeyCells state.2 ≤ state.1.val.length + KeyCells out.2 := by
   obtain ⟨_,_,h⟩ := checkpoint_ok h
@@ -51,13 +52,13 @@ macro "privacy_finish" : tactic => `(tactic| (
 set_option maxHeartbeats 1800000 in
 set_option maxRecDepth 6000 in
 theorem session_step {p} (valid : ScopeNames p) {c} (fit : Authoring.ServiceBound c)
-    (who : Str) (cred : policy.Ceiling) (direct : Bool) (state : Acc) (g : policy.Grant)
+    (sites : Slice policy.ScopedCeiling) (who : Str) (cred : policy.Ceiling) (direct : Bool) (state : Acc) (g : policy.Grant)
     (rest : List policy.Grant) (supplied : Supplied g)
     (slots : state.2.val.length + 1 < UScalarTy.Usize.size)
     (space : state.1.val.length + c.keys.val.length < UScalarTy.Usize.size) :
-    Gives (Turned Observed rest) (sessionBody c p who cred direct (⟨g::rest⟩,state))
-      (SessionStep p c who cred direct state g) := by
-  unfold sessionBody policy.expand.effective_grants_loop.body SessionStep
+    Gives (Turned Observed rest) (sessionBody c p sites who cred direct (⟨g::rest⟩,state))
+      (SessionStep p sites.val c who cred direct state g) := by
+  unfold sessionBody policy.expand.effective_grants_loop1.body SessionStep
   refine known rfl (checking (check_grant fit p g supplied.2 false false)
     (fun _ _ => ?_) (fun _ => ⟨_,rfl,.err .failure⟩))
   refine expanding space (fun rule expanded => ?_) (fun _ _ => ⟨_,rfl,.err .failure⟩)

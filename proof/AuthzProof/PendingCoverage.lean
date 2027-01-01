@@ -162,8 +162,8 @@ private theorem destination_steady {t p parent id ranges item row q} (h : Destin
       cases result <;> cases eq; exact ⟨rfl, rfl, rfl⟩
   · cases err
 
-private theorem policy_steady {p t expected supplied revision allowed q} (h : PolicyReport p t expected supplied revision allowed (.Ok (), q)) : Steady p q := by
-  rcases h with ⟨_, ⟨_, eq⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩ <;> cases eq; exact ⟨rfl, rfl, rfl⟩
+private theorem policy_steady {p expected supplied revision outcome q} (h : PolicyReport p expected supplied revision outcome (.Ok (), q)) : Steady p q := by
+  rw [h.passed.2.2.2]; exact ⟨rfl, rfl, rfl⟩
 
 private theorem selected_from {valid visible xs ns} (h : SelectedRows valid visible xs ns) : ∀ n ∈ ns, ∃ row ∈ xs, n = row.name := by
   induction h with

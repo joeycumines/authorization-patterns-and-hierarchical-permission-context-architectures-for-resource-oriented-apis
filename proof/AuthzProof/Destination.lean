@@ -344,13 +344,13 @@ theorem destination (p : Pending) (catalog : descriptor.Catalog) (m : descriptor
 
 /-- The step queues at most one check and may restate the effect in its slot. -/
 def Held (a : server.Authority) (slots cost : Nat) (p r : Pending) :=
-  Queue a slots cost r.tasks ∧ r.effects.val.length = p.effects.val.length ∧
+  Queue a slots cost r.tasks ∧ r.effects.val.length = p.effects.val.length ∧ p.tasks.val.length ≤ r.tasks.val.length ∧
     r = {p with tasks := r.tasks,effects := r.effects}
 
 theorem Added.held {a slots cost p r} (h : Added a slots cost p r) : Held a slots cost p r := by
-  obtain ⟨queue,same⟩ := h
+  obtain ⟨queue,same,grows⟩ := h
   have kept : r.effects = p.effects := by rw [same]
-  exact ⟨queue,by rw [kept],same.trans (by rw [kept])⟩
+  exact ⟨queue,by rw [kept],grows,same.trans (by rw [kept])⟩
 
 theorem Destination.keeps {a slots cost p catalog m target cs id item out}
     (h : Destination p catalog m target cs id item out)
@@ -358,7 +358,7 @@ theorem Destination.keeps {a slots cost p catalog m target cs id item out}
     (inputs : ∀ c ∈ cs.val, CheckInput c) (named : ∀ n, target = .Concrete n → Canonical n) :
     Held a slots (cost+1) p out.2 := by
   have wider := queue.more (Nat.le_refl _) (Nat.le_succ _)
-  have skip : Held a slots (cost+1) p p := ⟨wider,rfl,rfl⟩
+  have skip : Held a slots (cost+1) p p := ⟨wider,rfl,Nat.le_refl _,rfl⟩
   unfold Destination at h
   cases addr : m.address <;> rw [addr] at h <;> dsimp only at h
   case none =>
@@ -366,7 +366,7 @@ theorem Destination.keeps {a slots cost p catalog m target cs id item out}
     · have canonical := (inputs _ first.mem).name _ at_
       rcases step with ⟨_,step⟩ | ⟨_,_,_,_,_,check⟩
       · rcases step with ⟨_,⟨_,rfl⟩ | ⟨_,rfl⟩⟩ | ⟨_,⟨_,rfl⟩ | ⟨_,_,_,_,parentOk,_,_,_,_,_,check⟩⟩
-        · exact ⟨wider,by simp [WithEffect],rfl⟩
+        · exact ⟨wider,by simp [WithEffect],Nat.le_refl _,rfl⟩
         · exact skip
         · exact skip
         · exact (check.keeps queue slot parentOk).held

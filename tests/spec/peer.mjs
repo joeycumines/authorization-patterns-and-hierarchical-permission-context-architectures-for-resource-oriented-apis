@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { Descriptors, Uncovered } from './descriptors.mjs';
+import { difference } from './manifests.mjs';
 import { Policies, carried, ceiling as limits, path, policy, selector } from './policies.mjs';
 import { bindable, decode, plainMasks } from './requests.mjs';
 import { ANY, con, none, parse, print, some, text, bytes } from './values.mjs';
@@ -211,6 +212,37 @@ function hear([at, asked, reply, when], said) {
   if (heard.reason === 'SUPERSEDED') return con('Ignored');
   if (['Accepted', 'Ignored'].includes(said.con)) return con('Cleared', ANY);
   return ANY;
+}
+
+function garble([at, asked]) {
+  const one = live(at);
+  if (one.many) return ANY;
+  const heard = M.acceptRootSnapshot(one.state, live(asked).tag, null, { domains: one.known.model.domains, now: 0 });
+  one.state = heard.state;
+  return heard.reason === 'SUPERSEDED' ? con('Ignored') : con('Cleared', con('Malformed'));
+}
+
+/** Replies by their bytes. The model reads no bytes, so it relies on what the crate decoded. */
+let decoded = new Map();
+
+/** The end of a fetch, with or without a reply. */
+function finish([at, asked, sent, when], said) {
+  if (sent.con === 'Typed') return hear([at, asked, sent.args[0], when], said);
+  if (sent.con === 'Malformed') return garble([at, asked]);
+  if (sent.con === 'RawBytes') {
+    const read = decoded.get(print(sent.args[1]));
+    if (!read) throw new Uncovered('a reply that was not decoded');
+    if (read.con === 'Ok') return hear([at, asked, read.args[0], when], said);
+    garble([at, asked]);
+    return ANY;
+  }
+  const one = live(at), { by, tag } = live(asked);
+  if (by !== at.update) throw new Uncovered('the query of another client');
+  if (one.many) return ANY;
+  const { sessionId, pending } = one.state, counts = pending !== null && pending === tag.generation && sessionId === tag.sessionId;
+  if (!counts) return con('Ignored');
+  one.state = { ...one.state, pending: null };
+  return con('Unchanged');
 }
 
 function adviser(value) {
@@ -460,6 +492,11 @@ const CALLS = {
     return ordered([...Object.entries(methods).map((m) => method(m, told.get(m[0]), resources)),
       ...[...undeclared].map((name) => method([name, { disposition: 'UNDECLARED', effect: 'UNKNOWN', requirements: [] }], undefined, resources))], said, id);
   },
+  'descriptor::Catalog::manifest': ([at], said) => {
+    if (said.con !== 'some') return ANY;
+    const { model, descriptors } = catalog(at), found = difference(model, descriptors, JSON.parse(text(said.args[0])));
+    return some(found ? bytes(found) : ANY);
+  },
   'descriptor::Catalog::capability_diff': ([now, before, roles], said) => {
     const [next, last] = [catalog(now).model, before.con === 'some' ? catalog(before.args[0]).model : { methods: {}, keys: {} }];
     const diff = M.capabilityDiff(last, next, Object.fromEntries(roles.map(({ args: [, selectors] }, i) => [i, selectors.map(selector)])));
@@ -507,13 +544,10 @@ const CALLS = {
   'client::Client::dispatch_root': ask,
   'client::Client::dispatch': dispatch,
   'client::Client::receive': hear,
-  'client::Client::receive_malformed': ([at, asked]) => {
-    const one = live(at);
-    if (one.many) return ANY;
-    const heard = M.acceptRootSnapshot(one.state, live(asked).tag, null, { domains: one.known.model.domains, now: 0 });
-    one.state = heard.state;
-    return heard.reason === 'SUPERSEDED' ? con('Ignored') : con('Cleared', con('Malformed'));
-  },
+  'client::Client::receive_malformed': garble,
+  'client::Client::finish': finish,
+  'context::Response::decode_protobuf': ([body], said) => { decoded.set(print(body), said); return ANY; },
+  'context::Response::decode_protojson': ([body], said) => { decoded.set(print(body), said); return ANY; },
   'client::Client::invalidate': ([at]) => { const one = live(at); one.state = dropped(one); return con('unit'); },
   'client::Client::evict_expired': ([at, when]) => {
     const one = live(at), [now] = clock(when);
@@ -579,7 +613,7 @@ function judge(line, value) {
 
 let call = null;
 for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
-  if (line === 'reset') { slots = new Map(); continue; }
+  if (line === 'reset') { slots = new Map(); decoded = new Map(); continue; }
   if (line === 'roster') { console.log(Object.keys(CALLS).join(' ')); continue; }
   if (!line.startsWith('= ')) { call = line; continue; }
   console.log('= ' + print(judge(call, line.slice(2))));

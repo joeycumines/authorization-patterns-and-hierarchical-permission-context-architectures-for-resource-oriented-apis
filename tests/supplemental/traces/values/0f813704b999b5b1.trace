@@ -1,2 +1,0 @@
-policy::document::VisibleParent::Clone::clone (VisibleParent "a" (Name "" []))
-= (VisibleParent "a" (Name "" []))

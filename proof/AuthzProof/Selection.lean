@@ -64,19 +64,19 @@ theorem grant (p : policy.document.Policy) (g : policy.Grant) (perm : descriptor
   | Roles names => exact roles p names perm g.effect
   | Selectors xs => exact selects xs perm g.effect
 
-def Survives (p : policy.document.Policy) (s : name.Name) (perm : descriptor.Permission) : Prop :=
-  ∀ site ∈ p.ceilings.val, Covers site.scope s → Permits site.ceiling perm
+def Survives (sites : List policy.ScopedCeiling) (s : name.Name) (perm : descriptor.Permission) : Prop :=
+  ∀ site ∈ sites, Covers site.scope s → Permits site.ceiling perm
 
-theorem survives (p : policy.document.Policy) (s : name.Name) (perm : descriptor.Permission) :
-    ∃ b, policy.expand.Policy.survives p s perm = .ok b ∧
-      (b = true ↔ Survives p s perm) := by
+theorem survives (sites : Slice policy.ScopedCeiling) (s : name.Name) (perm : descriptor.Permission) :
+    ∃ b, policy.expand.survives sites s perm = .ok b ∧
+      (b = true ↔ Survives sites.val s perm) := by
   unfold Survives
-  apply Scan.all (policy.expand.Policy.survives_loop.body s perm)
-    (fun site => Covers site.scope s → Permits site.ceiling perm) rfl _ p.ceilings.val
+  apply Scan.all (policy.expand.survives_loop.body s perm)
+    (fun site => Covers site.scope s → Permits site.ceiling perm) rfl _ sites.val
   intro site rest
   obtain ⟨a, eq, applicable⟩ := prefixTest site.scope s
   obtain ⟨b, test, permitted⟩ := Selectors.permits textEquality site.ceiling perm
-  simp only [policy.expand.Policy.survives_loop.body, core.slice.iter.IteratorSliceIter.next,
+  simp only [policy.expand.survives_loop.body, core.slice.iter.IteratorSliceIter.next,
     bind_ok, eq, test, ← applicable, ← permitted]
   cases a <;> cases b <;> simp
 
@@ -85,26 +85,31 @@ theorem survives (p : policy.document.Policy) (s : name.Name) (perm : descriptor
 def Interrupted (s : name.Name) (key : descriptor.Key) (site : policy.ScopedCeiling) : Prop :=
   Covers s site.scope ∧ ¬ Permits site.ceiling key.permission ∧ Hierarchy.ReachKey key site.scope
 
-def Limited (p : policy.document.Policy) (g : policy.Grant) (credential : policy.Ceiling)
+def Limited (sites : List policy.ScopedCeiling) (g : policy.Grant) (credential : policy.Ceiling)
     (key : descriptor.Key) : Prop :=
   g.effect = .Permit ∧ Permits credential key.permission ∧
-    Permits g.ceiling key.permission ∧ Survives p g.scope key.permission
+    Permits g.ceiling key.permission ∧ Survives sites g.scope key.permission
 
-def Kept (p : policy.document.Policy) (g : policy.Grant) (credential : policy.Ceiling)
+def Kept (sites : List policy.ScopedCeiling) (g : policy.Grant) (credential : policy.Ceiling)
     (key : descriptor.Key) : Prop :=
-  g.effect = .Forbid ∨ Limited p g credential key
+  g.effect = .Forbid ∨ Limited sites g credential key
 
-def Conflict (p : policy.document.Policy) (g : policy.Grant) (credential : policy.Ceiling)
+def Conflict (sites : List policy.ScopedCeiling) (g : policy.Grant) (credential : policy.Ceiling)
     (key : descriptor.Key) : Prop :=
-  Limited p g credential key ∧ ∃ site ∈ p.ceilings.val, Interrupted g.scope key site
+  Limited sites g credential key ∧ ∃ site ∈ sites, Interrupted g.scope key site
 
-theorem not_at_own_scope {p g credential key} (kept : Limited p g credential key)
-    {site : policy.ScopedCeiling} (mem : site ∈ p.ceilings.val)
+theorem not_at_own_scope {sites g credential key} (kept : Limited sites g credential key)
+    {site : policy.ScopedCeiling} (mem : site ∈ sites)
     (problem : Interrupted g.scope key site) : site.scope ≠ g.scope := by
   intro same
   apply problem.2.1
   apply kept.2.2.2 site mem
   rw [same]
   exact List.prefix_rfl
+
+/-- Fewer ceilings keep all that more of them keep. -/
+theorem Kept.fewer {held all : List policy.ScopedCeiling} (sub : held ⊆ all) {g credential key} (h : Kept all g credential key) :
+    Kept held g credential key :=
+  h.imp_right fun ⟨a, b, c, d⟩ => ⟨a, b, c, fun site m => d site (sub m)⟩
 
 end AuthzProof.Selection

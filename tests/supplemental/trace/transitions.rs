@@ -200,7 +200,7 @@ const EVOLUTION: Transitions = Transitions {
 
 const CLIENT: Transitions = Transitions {
     all: &[
-        "{Single,Multi}/{Live,Superseded,Foreign,Shared}/{Ignored,Incomplete}",
+        "{Single,Multi}/{Live,Superseded,Foreign,Shared}/{Ignored,Unchanged,Incomplete}",
         "{Single,Multi}/{Live,Superseded,Foreign,Shared}/Accepted/{None,RefreshDescriptors}",
         "{Single,Multi}/{Live,Superseded,Foreign,Shared}/{Cleared,Rejected}/{Malformed,WrongService,WrongProfile,Expired,StaleFloor}",
         "claimed twice/{Cleared,Rejected}",
@@ -211,7 +211,7 @@ const CLIENT: Transitions = Transitions {
     ],
     never: &[
         (
-            "*/{Superseded,Foreign}/Incomplete",
+            "*/{Superseded,Foreign}/{Unchanged,Incomplete}",
             "a dead ticket is ignored",
         ),
         ("*/{Superseded,Foreign}/*/*", "a dead ticket is ignored"),
@@ -308,8 +308,13 @@ const ENFORCEMENT: Transitions = Transitions {
             "}"
         ),
         "{check,replace}/{true,false}",
-        "settle/{ready,refused}",
+        "settle/{ready,refused,nothing}",
         "hide/{passed,partial,PermissionDenied,NotFound}",
+        "{Read,Resolve}/None/BatchAliases",
+        "phases/{true,false,late,fault}",
+        "name/{PermissionDenied,ServerFault}",
+        "name/{true,false}/{true,false}",
+        "serve/{Readable,Hidden,ServerFault}",
     ],
     never: &[
         (
@@ -354,7 +359,7 @@ const ENFORCEMENT: Transitions = Transitions {
             "the parents of a search are its first task",
         ),
         (
-            "FilterParents/{None,Facts}/{Destination,NotFound,AlreadyExists}",
+            "FilterParents/{None,Facts}/{Destination,AlreadyExists}",
             "a search creates nothing and ends with its items",
         ),
         (
@@ -413,6 +418,10 @@ const ENFORCEMENT: Transitions = Transitions {
             "what a search that is also a batch does",
         ),
         (
+            "FilterParents/{None,Facts}/NotFound",
+            "a search that also needs a name that leads nowhere",
+        ),
+        (
             "Read/Facts/{FilterItems,Resolve}",
             "an absent row has no facts to leave out, so `None` makes the same step",
         ),
@@ -461,7 +470,7 @@ const PATTERNS: Transitions = Transitions {
 const PUBLICATION: Transitions = Transitions {
     all: &[
         concat!("query/{Ok,", context_errors!(), "}"),
-        "restamp/{hit,miss,error}",
+        "proofs/{hit,miss,error}",
     ],
     never: &[(
         "query/{MalformedWire,TooLarge,InvalidUtf8,UnknownProfile,InvalidContext}",

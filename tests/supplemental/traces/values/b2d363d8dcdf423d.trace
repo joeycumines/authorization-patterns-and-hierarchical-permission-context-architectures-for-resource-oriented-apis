@@ -1,4 +1,0 @@
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-name::Name::Debug::fmt (Name "" []) [false]
-= (pair (Err unit) ["Name::root()"])

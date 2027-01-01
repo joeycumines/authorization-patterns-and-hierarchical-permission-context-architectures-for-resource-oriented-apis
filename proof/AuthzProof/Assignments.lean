@@ -51,12 +51,12 @@ theorem Roster.bound {p principal i xs ss} (h : Roster p principal i xs ss) :
     ss.length ≤ xs.length := by
   induction h <;> simp_all <;> omega
 
-theorem Compilation_length {p cat cred sources rules}
-    (h : Compilation p cat cred sources rules) : rules.length = sources.length := by
+theorem Compilation_length {p sites cat cred sources rules}
+    (h : Compilation p sites cat cred sources rules) : rules.length = sources.length := by
   induction h <;> simp_all
 
-theorem Compilation_unique {p cat cred sources rules other}
-    (h : Compilation p cat cred sources rules) (h' : Compilation p cat cred sources other) :
+theorem Compilation_unique {p sites cat cred sources rules other}
+    (h : Compilation p sites cat cred sources rules) (h' : Compilation p sites cat cred sources other) :
     rules = other := by
   induction h generalizing other with
   | nil => cases h'; rfl

@@ -1,6 +1,0 @@
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-context::Kind::Clone::clone Conditional
-= Conditional

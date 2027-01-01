@@ -1,0 +1,4 @@
+alias::Visibility::Debug::fmt OwnResource []
+= (pair (Ok unit) ["OwnResource"])
+descriptor::AccessClass::Debug::fmt Read [false true]
+= (pair (Err unit) ["Read"])

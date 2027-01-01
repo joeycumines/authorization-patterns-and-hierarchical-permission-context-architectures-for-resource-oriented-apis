@@ -97,6 +97,7 @@ pub fn run(choices: &mut Choices<'_>, session: &mut Session) {
         if let Some(slot) = made.slot() {
             show(session, &Val::Slot(slot));
             session.call("server::etag::descriptor_etag", [Val::Slot(slot)]);
+            session.call("descriptor::Catalog::manifest", [Val::Slot(slot)]);
         }
         session.saw(format!("interpret/{}", made.outcome()));
         if choices.is_empty() {

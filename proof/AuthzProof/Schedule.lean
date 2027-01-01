@@ -168,32 +168,35 @@ def ReadRow (a : server.Authority) (n : name.Name) (need : Need) (p q : Pending)
 
 /-- The step adds work and changes nothing else. -/
 def Added (a : server.Authority) (slots cost : Nat) (p r : Pending) :=
-  Queue a slots cost r.tasks ∧ r = {p with tasks := r.tasks}
+  Queue a slots cost r.tasks ∧ r = {p with tasks := r.tasks} ∧ p.tasks.val.length ≤ r.tasks.val.length
 
-theorem Added.refl {a slots cost p} (queue : Queue a slots cost p.tasks) : Added a slots cost p p := ⟨queue,rfl⟩
+theorem Added.refl {a slots cost p} (queue : Queue a slots cost p.tasks) : Added a slots cost p p :=
+  ⟨queue,rfl,Nat.le_refl _⟩
 
 /-- Scheduling adds tasks and needs, and may explain or refuse, or find that a row is missing. -/
 def Enqueued (a : server.Authority) (slots cost : Nat) (p r : Pending) :=
-  Queue a slots cost r.tasks ∧ Reported {p with tasks := r.tasks} r
+  Queue a slots cost r.tasks ∧ Reported {p with tasks := r.tasks} r ∧ p.tasks.val.length ≤ r.tasks.val.length
 
 section
 variable {a : server.Authority} {slots cost n v w : Nat} {p q r t : Pending}
 
 theorem Added.enqueued (h : Added a slots cost p r) : Enqueued a slots cost p r := by
-  obtain ⟨queue,same⟩ := h
-  exact ⟨queue,by rw [← same];exact .refl r⟩
+  obtain ⟨queue,same,grows⟩ := h
+  exact ⟨queue,by rw [← same];exact .refl r,grows⟩
 
 theorem Enqueued.trans (first : Enqueued a n v p r) (last : Enqueued a n w r t) : Enqueued a n w p t := by
-  refine ⟨last.1, ?_, last.2.verdicts.trans first.2.verdicts, last.2.statuses.trans first.2.statuses,
-    last.2.effects.trans first.2.effects⟩
-  rw [last.2.same, first.2.same]
+  obtain ⟨_, before, less⟩ := first
+  obtain ⟨queue, after, more⟩ := last
+  refine ⟨queue, ⟨?_, after.verdicts.trans before.verdicts, after.statuses.trans before.statuses,
+    after.effects.trans before.effects⟩, Nat.le_trans less more⟩
+  rw [after.same, before.same]
 
 theorem Enqueued.more (h : Enqueued a n v p r) (le : v ≤ w) : Enqueued a n w p r :=
   ⟨h.1.more (Nat.le_refl _) le,h.2⟩
 
 theorem Enqueued.of_reported (queue : Queue a slots cost p.tasks) (h : Reported p q) : Enqueued a slots cost p q := by
   have same : q.tasks = p.tasks := by rw [h.same]
-  exact ⟨same ▸ queue, by rw [same]; exact h⟩
+  exact ⟨same ▸ queue, by rw [same]; exact h, Nat.le_of_eq (by rw [same])⟩
 
 theorem Enqueued.of_judged (queue : Queue a slots cost p.tasks) (h : Judged p q) : Enqueued a slots cost p q :=
   .of_reported queue h.reported
@@ -201,14 +204,19 @@ theorem Enqueued.of_judged (queue : Queue a slots cost p.tasks) (h : Judged p q)
 theorem Enqueued.refl (queue : Queue a slots cost p.tasks) : Enqueued a slots cost p p := .of_judged queue (.refl p)
 
 theorem Enqueued.placed {item} (h : Enqueued a n w p q) (at_ : Placed p item) : Placed q item :=
-  h.2.placed ⟨at_.verdict, at_.status⟩
+  h.2.1.placed ⟨at_.verdict, at_.status⟩
+
+/-- No task finishes while others are added. -/
+theorem Enqueued.opened (h : Enqueued a n w p q) (opened : Opened p) : Opened q := by
+  have same : q.«open» = p.«open» := by rw [h.2.1.same]
+  exact Nat.le_trans (Nat.le_of_eq (congrArg _ same)) (Nat.le_trans opened h.2.2)
 
 theorem read_row {need : Need} (queue : Queue a slots cost p.tasks) (row : name.Name)
-    (room : cost+1 < UScalarTy.Usize.size) (rules : a.rules.val.length ≤ Storage.userEnd) :
+    (room : cost+1 < UScalarTy.Usize.size) (rules : a.rules.val.length ≤ Storage.userEnd) (opened : Opened p) :
     Gives Eq (Pending.read_row p a row need) (ReadRow a row need p) := by
   have space : p.tasks.val.length+1 < UScalarTy.Usize.size := by have := queue.size; omega
   unfold Pending.read_row ReadRow
-  refine bind_fact (row_index p row need.denial space) (fun placed chosen => ?_)
+  refine bind_fact (row_index p row need.denial space opened) (fun placed chosen => ?_)
   obtain ⟨t,d,atT,read,_⟩ := chosen.read
   obtain ⟨within,element⟩ := List.getElem?_eq_some_iff.mp atT
   have borrow : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice server.flow.Task)
@@ -226,7 +234,7 @@ theorem read_row {need : Need} (queue : Queue a slots cost p.tasks) (row : name.
 theorem ReadRow.keeps {need : Need} {row} (h : ReadRow a row need p q) (queue : Queue a slots cost p.tasks)
     (slot : InSlot slots need.item) : Enqueued a slots (cost+1) p q := by
   obtain ⟨placed,place,t,atT,d,read,next,req,needs,add,rfl⟩ := h
-  refine ⟨queue.attach (need := need) place atT read req slot add, ?_⟩
+  refine ⟨queue.attach (need := need) place atT read req slot add, ?_, by simpa using place.grows⟩
   have base := (queue.row place).2.2
   refine ⟨?_, ?_, ?_, ?_⟩ <;> rw [base]
 end
@@ -363,7 +371,7 @@ private theorem is_unsupported (n : name.Name) : Tests (server.flow.is_unsupport
 
 theorem schedule_row (input : CheckInput c) {n : name.Name} (canon : Canonical n) (at_ : Placed p item)
     (addressed : Bool) (place : Option name.Name) (role : Role) (queue : Queue a slots cost p.tasks)
-    (room : cost+1 < UScalarTy.Usize.size) (rules : a.rules.val.length ≤ Storage.userEnd) :
+    (room : cost+1 < UScalarTy.Usize.size) (rules : a.rules.val.length ≤ Storage.userEnd) (opened : Opened p) :
     Gives Eq (Pending.schedule_row p s a c n addressed place item i role)
       (ReadsConcrete s a c item i n addressed place role p) := by
   unfold Pending.schedule_row ReadsConcrete
@@ -382,6 +390,7 @@ theorem schedule_row (input : CheckInput c) {n : name.Name} (canon : Canonical n
   have s2 (doubled : Bool) := explain_if (j1.placed at_) doubled INDEPENDENT i d
   have row := read_row (need := ⟨c.permission.key,d,item,group,i,disclose,decide (group = MATCHED) || shared,role⟩)
     (show Queue a slots cost p2.tasks by rw [j2.same, j1.same]; exact queue) n room rules
+    (show Opened p2 by unfold Opened; rw [j2.same, j1.same]; exact opened)
   refine (via ?_ row).same fun q => ⟨fun ⟨x, is, h⟩ => ?_, fun h => ⟨shared, shares, h⟩⟩
   · simp only [p1] at s2
     simp only [open_role, near, s1, bind_ok, textClone, p2, p1, shared]
@@ -405,7 +414,7 @@ theorem ReadsConcrete.keeps {n addressed place role q} (h : ReadsConcrete s a c 
 
 theorem explain_absence (input : CheckInput c) (at_ : Placed p item) (addressed : Bool) (place : Option name.Name)
     (queue : Queue a slots cost p.tasks) (room : cost+1 < UScalarTy.Usize.size)
-    (rules : a.rules.val.length ≤ Storage.userEnd) :
+    (rules : a.rules.val.length ≤ Storage.userEnd) (opened : Opened p) :
     Gives Eq (Pending.explain_absence p s a c addressed place item i) (ExplainsAbsence s a c item i addressed place p) := by
   unfold Pending.explain_absence ExplainsAbsence
   have choose (f : Std.U8 → Result Pending) : (if addressed = true then (do let g ← Result.ok UNDISCLOSED; f g)
@@ -434,7 +443,7 @@ theorem explain_absence (input : CheckInput c) (at_ : Placed p item) (addressed 
     cases v with
     | Refuse | Allowed => exact (ret rfl).same fun q => by simp [Pick]
     | Pending =>
-      exact (schedule_row input (input.absent parent hides) at_ addressed place .Witness queue room rules).same
+      exact (schedule_row input (input.absent parent hides) at_ addressed place .Witness queue room rules opened).same
         fun q => by simp [Pick]
   | Missing rs =>
     obtain ⟨b, run, means⟩ := disclose_zero s a c rs
@@ -503,7 +512,7 @@ theorem resolve_range {need : Need} (at_ : Placed p need.item) (range : domain.P
 theorem AddTask.added {t q} (add : AddTask p t q) (queue : Queue a slots cost p.tasks)
     (valid : Queued a slots (cost+1) t) : Added a slots (cost+1) p q := by
   obtain ⟨_,append,rfl⟩ := add
-  exact ⟨queue.add valid append,rfl⟩
+  exact ⟨queue.add valid append,rfl,by simp [append]⟩
 
 theorem AddTask.keeps {t q} (add : AddTask p t q) (queue : Queue a slots cost p.tasks)
     (valid : Queued a slots (cost+1) t) : Enqueued a slots (cost+1) p q := (add.added queue valid).enqueued
@@ -520,7 +529,7 @@ theorem AddRange.keeps {need : Need} {range primary rel q} (h : AddRange range n
 
 theorem schedule_check {cs : Checks} (inputs : ∀ c ∈ cs.val, CheckInput c) (atC : cs.val[i.val]? = some c)
     (place : Option name.Name) (at_ : Placed p item) (queue : Queue a slots cost p.tasks)
-    (room : cost+1 < UScalarTy.Usize.size) (rules : a.rules.val.length ≤ Storage.userEnd) :
+    (room : cost+1 < UScalarTy.Usize.size) (rules : a.rules.val.length ≤ Storage.userEnd) (opened : Opened p) :
     Gives Eq (Pending.schedule_check p s a m cs place item i) (ObligationFor s a m c item i cs place p) := by
   have input := inputs c (List.mem_of_getElem? atC)
   have ne : cs.val ≠ [] := fun h => by simp [h] at atC
@@ -536,7 +545,7 @@ theorem schedule_check {cs : Checks} (inputs : ∀ c ∈ cs.val, CheckInput c) (
     obtain ⟨b, lacks, means⟩ := is_unsupported (s := s) (a := a) (c := c) n
     refine known lacks (pick_iff means (fun _ => ret rfl) (fun _ => ?_))
     refine known (named_role c) ?_
-    exact bind_fact (schedule_row input (input.name n addr) at_ addressed place _ queue room rules) (fun _ _ => ret rfl)
+    exact bind_fact (schedule_row input (input.name n addr) at_ addressed place _ queue room rules opened) (fun _ _ => ret rfl)
   case Wildcard range =>
     obtain ⟨_,resource,spec⟩ := resource_target c.target
     refine known resource (pick_iff spec (fun _ => ?_) (fun _ => ?_))
@@ -584,7 +593,7 @@ theorem Pursues.keeps {cs view out} (h : Pursues s a m c item i cs view p out)
 
 theorem pursue {cs : Checks} (inputs : ∀ c ∈ cs.val, CheckInput c) (atC : cs.val[i.val]? = some c)
     (view : policy.Preview) (at_ : Placed p item) (queue : Queue a slots cost p.tasks)
-    (room : cost+1 < UScalarTy.Usize.size) (rules : a.rules.val.length ≤ Storage.userEnd) :
+    (room : cost+1 < UScalarTy.Usize.size) (rules : a.rules.val.length ≤ Storage.userEnd) (opened : Opened p) :
     Gives Eq (Pending.pursue p s a m cs view item i) (Pursues s a m c item i cs view p) := by
   have at_i : Slice.index_usize cs i = .ok c := by
     obtain ⟨lt, eq⟩ := List.getElem?_eq_some_iff.mp atC
@@ -595,12 +604,12 @@ theorem pursue {cs : Checks} (inputs : ∀ c ∈ cs.val, CheckInput c) (atC : cs
   cases view with
   | Allowed | Refuse => exact ret rfl
   | Pending =>
-    refine bind_fact (schedule_check inputs atC none at_ queue room rules) ?_
+    refine bind_fact (schedule_check inputs atC none at_ queue room rules opened) ?_
     rintro ⟨_ | _, q⟩ _ <;> exact ret rfl
 
 theorem consider {cs : Checks} (inputs : ∀ c ∈ cs.val, CheckInput c) (atC : cs.val[i.val]? = some c)
     (place : Option name.Name) (at_ : Placed p item) (slot : InSlot slots item) (queue : Queue a slots cost p.tasks)
-    (room : cost+2 < UScalarTy.Usize.size) (rules : a.rules.val.length ≤ Storage.userEnd) :
+    (room : cost+2 < UScalarTy.Usize.size) (rules : a.rules.val.length ≤ Storage.userEnd) (opened : Opened p) :
     Gives Eq (Pending.consider p s a m cs place item i) (ScheduleOne s a m c item i cs place p) := by
   have input := inputs c (List.mem_of_getElem? atC)
   have at_i : Slice.index_usize cs i = .ok c := by
@@ -608,7 +617,7 @@ theorem consider {cs : Checks} (inputs : ∀ c ∈ cs.val, CheckInput c) (atC : 
     rw [Slice.index_usize_of_lt _ _ lt, eq]
   unfold Pending.consider ScheduleOne
   refine known at_i (bind_fact (test_result (addressed m c)) (fun addressed _ => ?_))
-  refine bind_fact (explain_absence input at_ addressed place queue (by omega) rules) (fun q h => ?_)
+  refine bind_fact (explain_absence input at_ addressed place queue (by omega) rules opened) (fun q h => ?_)
   have held := h.keeps queue slot
   refine bind_fact (method_check_preview m c c.address a.rules q.errors) (fun view _ => ?_)
   rw [hidden_some]
@@ -616,9 +625,9 @@ theorem consider {cs : Checks} (inputs : ∀ c ∈ cs.val, CheckInput c) (atC : 
   · simp only [seen, ne_eq, not_true_eq_false, decide_false, Bool.false_eq_true, ite_false, pick_true]
     cases view with
     | Allowed | Refuse => exact ret rfl
-    | Pending => exact schedule_check inputs atC place (held.placed at_) held.1 (by omega) rules
+    | Pending => exact schedule_check inputs atC place (held.placed at_) held.1 (by omega) rules (held.opened opened)
   simp only [seen, ne_eq, not_false_eq_true, decide_true, ite_true, pick_false]
-  refine bind_fact (pursue inputs atC view (held.placed at_) held.1 (by omega) rules) ?_
+  refine bind_fact (pursue inputs atC view (held.placed at_) held.1 (by omega) rules (held.opened opened)) ?_
   rintro ⟨passed, r⟩ h
   have there := (h.keeps held.1 slot).placed (held.placed at_)
   cases passed with
@@ -668,7 +677,7 @@ theorem schedule_checks (s : server.Server) (a : server.Authority) (m : descript
     (hidden : Bool) (cs : Checks) (item : Option Std.Usize) (p : Pending)
     (inputs : ∀ c ∈ cs.val, CheckInput c) (at_ : Placed p item)
     {slots cost} (queue : Queue a slots cost p.tasks) (slot : InSlot slots item)
-    (room : cost + 2*cs.val.length < UScalarTy.Usize.size) (rules : a.rules.val.length ≤ Storage.userEnd) :
+    (room : cost + 2*cs.val.length < UScalarTy.Usize.size) (rules : a.rules.val.length ≤ Storage.userEnd) (opened : Opened p) :
     Gives Eq (Pending.schedule_checks p s a m target hidden cs item) (Scheduled s a m target hidden cs item p) := by
   unfold Pending.schedule_checks Scheduled
   have choose : Gives Eq (if hidden = true then Result.ok none else server.flow.addressed_row target m cs)
@@ -694,19 +703,21 @@ theorem schedule_checks (s : server.Server) (a : server.Authority) (m : descript
         have no : ¬ NamesNothing target cs.val := fun h => h.elim (fun h => Bool.noConfusion (missing.mpr h)) fun h => Bool.noConfusion (row.mpr h)
         exact (rest p (.refl p)).same fun out => by simp [pick_false no]
   intro q first
-  have queue := (Enqueued.of_judged queue first).1
+  have held := Enqueued.of_judged queue first
+  have queue := held.1
+  have opened := held.opened opened
   have at_ := first.placed at_
   refine walk cs (fun x => Pending.schedule_checks_loop.body s a m cs item place x.1 x.2)
     (fun i c => ScheduleOne s a m c item i cs place)
-    (fun i w => Queue a slots (cost+2*i) w.tasks ∧ Placed w item) ?_ ?_ q ⟨queue,at_⟩
+    (fun i w => Queue a slots (cost+2*i) w.tasks ∧ Placed w item ∧ Opened w) ?_ ?_ q ⟨queue,at_,opened⟩
   · intro w i last _
     have stop : ¬ i < cs.len := mt ShapeBound.below.mp (Nat.not_lt.mpr (Nat.le_of_eq last.symm))
     simp [Pending.schedule_checks_loop.body,stop]
-  · intro w i j c atC inc ⟨prior,there⟩
+  · intro w i j c atC inc ⟨prior,there,open_⟩
     have lt := (List.getElem?_eq_some_iff.mp atC).1
     have more : i < cs.len := ShapeBound.below.mpr lt
     constructor
-    · obtain ⟨⟨r,q⟩,_,run,rfl,spec⟩ := consider (s := s) (m := m) inputs atC place there slot prior (by omega) rules
+    · obtain ⟨⟨r,q⟩,_,run,rfl,spec⟩ := consider (s := s) (m := m) inputs atC place there slot prior (by omega) rules open_
       refine ⟨match r with | .Ok _ => .cont (q,j) | .Err e => .done (.Err e,q),(r,q),?_,?_,spec⟩
       · simp only [Pending.schedule_checks_loop.body,more,ite_true,run,bind_ok]
         cases r <;> simp [core.result.Result.Insts.CoreOpsTry.branch,advance_known i j inc,
@@ -716,7 +727,7 @@ theorem schedule_checks (s : server.Server) (a : server.Authority) (m : descript
         | Err e => exact .stop
     · intro t h
       have held := h.keeps prior slot
-      exact ⟨by rw [inc]; exact held.1.more (Nat.le_refl _) (by omega),held.placed there⟩
+      exact ⟨by rw [inc]; exact held.1.more (Nat.le_refl _) (by omega),held.placed there,held.opened open_⟩
 end
 
 #print axioms schedule_checks

@@ -5,20 +5,21 @@ use super::objects::{Fresh, Look, Objects, Own, Param, Ref, RefOption, plain};
 use super::traits;
 use super::val::{Val, con};
 use authz::client::{
-    Advice, AliasHint, Client, Features, Receipt, Retention, RootSnapshot, Ticket,
+    Advice, AliasHint, Client, Delivery, Features, Receipt, Retention, RootSnapshot, Ticket,
 };
 use authz::context::{Profile, Projection, Query, Response, Snapshot};
 use authz::descriptor::{AccessClass, AuthzExtensions, Catalog, Key, Method, Module, Permission};
 use authz::freshness::{ReplicaState, Revision, SnapshotToken, Source, Timestamp};
 use authz::policy::{
-    Ceiling, Effect, ErrorPolicy, Evaluation, Facts, Fault, Grant, Policy, Role, Selection,
-    Selector,
+    Ceiling, Effect, ErrorPolicy, Evaluation, Facts, Fault, Grant, Policy, Role, ScopedCeiling,
+    Selection, Selector,
 };
 use authz::request::{Call, EncodedCall, Encoding, Gateway, HttpMethod, Plan};
-use authz::server::cache::{Dependencies, SharedProof};
+use authz::server::cache::{Reuse, SharedProof};
 use authz::server::{
-    Alias, Caller, CallerIdentity, Evidence, Handlers, Observation, Pending, Pin, Point, PointRead,
-    QueryOutput, Ready, ResolvedGrants, Server, Status, Step, descriptor_etag,
+    Alias, Caller, CallerIdentity, Evidence, Handlers, NamedCall, Observation, Pending, Pin, Point,
+    PointRead, QueryOutput, ReadCheck, Ready, ReportSpelling, ResolvedGrants, Server, Status, Step,
+    descriptor_etag,
 };
 use authz::store::Store;
 use authz::{Name, Pattern, Region};
@@ -97,23 +98,25 @@ impl Dec for Identity {
     }
 }
 
-pub struct Deps(Revision, String);
-impl Deps {
-    fn get(&self) -> Dependencies<'_> {
-        Dependencies {
-            revision: &self.0,
-            claims_digest: &self.1,
+pub struct Held(String, Vec<SharedProof>, Timestamp);
+impl Held {
+    fn get(&self) -> Reuse<'_> {
+        Reuse {
+            claims_digest: &self.0,
+            proofs: &self.1,
+            now: self.2,
         }
     }
 }
-impl Dec for Deps {
+impl Dec for Held {
     fn dec(value: &Val, objects: &mut Objects) -> Result<Self, String> {
-        match value.args("Dependencies") {
-            Some([revision, digest]) => Ok(Self(
-                Dec::dec(revision, objects)?,
+        match value.args("Reuse") {
+            Some([digest, proofs, now]) => Ok(Self(
                 Dec::dec(digest, objects)?,
+                Dec::dec(proofs, objects)?,
+                Dec::dec(now, objects)?,
             )),
-            _ => unexpected("Dependencies", value),
+            _ => unexpected("Reuse", value),
         }
     }
 }
@@ -255,9 +258,13 @@ calls! {
         "freshness::Revision::counter" (revision: Own Revision) => revision.counter();
         "freshness::Revision::to_token" (revision: Own Revision) => revision.to_token();
         "freshness::Source::current" (token: Own Text) => Source::current(&token);
+        "freshness::Source::current_at" (token: Own Text, revision: Own Revision) => {
+            Source::current_at(&token, revision)
+        };
         "freshness::Source::replica" (
             revision: Own Revision, epoch: Own u64, state: Own ReplicaState
         ) => Source::replica(revision, epoch, state);
+        "freshness::Source::revision" (source: Ref &Source) => source.revision();
         "freshness::Source::fence" (source: Ref &Source, floor: Own Option<Text>) => {
             source.fence(floor.as_deref())
         };
@@ -371,6 +378,8 @@ calls! {
             Call::proto_json(&rpc, &body.0)
         };
         "request::Call::Clone::clone" (call: Own Request) => traits::cloned(&call.call());
+        "request::Call::to_encoded" (call: Own Request) => call.call().to_encoded();
+        "request::EncodedCall::Clone::clone" (call: Own Request) => traits::cloned(&call.encoded());
         "request::EncodedCall::as_call" (call: Own Request) => call.encoded().as_call();
         "request::gateway::Gateway::normalize" (
             gateway: Ref Gateway<'_>, verb: Own HttpMethod, target: Own Text, body: Own Bytes,
@@ -385,6 +394,9 @@ calls! {
         "server::Caller::new" (identity: Own Identity) => Caller::new(identity.get());
         "server::Caller::with_ceiling" (caller: Own Caller, ceiling: Own Ceiling) => {
             caller.with_ceiling(ceiling)
+        };
+        "server::Caller::with_scoped_ceilings" (caller: Own Caller, sites: Own Vec<ScopedCeiling>) => {
+            caller.with_scoped_ceilings(sites)
         };
         "server::Caller::with_grants" (caller: Own Caller, grants: Own ResolvedGrants) => {
             caller.with_grants(grants)
@@ -401,6 +413,7 @@ calls! {
         };
         "server::Server::domain" (server: Ref &Server) => server.domain();
         "server::Server::descriptor_etag" (server: Ref &Server) => server.descriptor_etag();
+        "server::Server::manifest" (server: Ref &Server) => server.manifest();
         "server::Server::authorize" (
             server: Ref &Server, caller: Ref &Caller, call: Own Request
         ) => server.authorize(caller, call.call());
@@ -413,6 +426,24 @@ calls! {
         "server::Pin::authorize_with_aliases" (
             pin: Ref Pin<'_>, call: Own Request, aliases: Own Vec<Alias>
         ) => pin.authorize_with_aliases(call.call(), &aliases);
+        "server::Pin::authorize_in_phases" (
+            pin: Ref Pin<'_>, call: Own Request, aliases: Own Vec<Alias>
+        ) => pin.authorize_in_phases(call.call(), &aliases);
+        "server::Pin::resolve_batch" (
+            pin: Ref Pin<'_>, pending: Own Pending, revision: Own Text, aliases: Own Vec<Alias>
+        ) => pin.resolve_batch(pending, &revision, &aliases);
+        "server::named::NamedCall::texts" (call: Ref NamedCall<'_>, path: Own Text) => {
+            call.texts(&path)
+        };
+        "server::named::ReportSpelling::PartialEq::eq" (
+            one: Ref &ReportSpelling, other: Ref &ReportSpelling
+        ) => one == other;
+        "server::Pin::check_served_read" (pin: Ref Pin<'_>, name: Own Name) => {
+            pin.check_served_read(&name)
+        };
+        "server::Pin::may_report_missing" (pin: Ref Pin<'_>, name: Own Name) => {
+            pin.may_report_missing(&name)
+        };
         "server::Pin::query_permission_contexts" (
             pin: Ref Pin<'_>, query: Own Query, snapshot: Own Snapshot
         ) => pin.query_permission_contexts(&query, &snapshot);
@@ -422,18 +453,20 @@ calls! {
         "server::Pin::check" (pin: Ref Pin<'_>, key: Own Text, target: Own Option<Name>) => {
             pin.check(&key, target.as_ref())
         };
-        "server::Pin::cache_key" (
-            pin: Ref Pin<'_>, query: Own Query, aliases: Own Vec<Alias>, deps: Own Deps
-        ) => pin.cache_key(&query, &aliases, deps.get());
-        "server::Pin::restamp" (
-            pin: Ref Pin<'_>, proof: Ref &SharedProof, query: Own Query, aliases: Own Vec<Alias>,
-            snapshot: Own Snapshot, deps: Own Deps, now: Own Timestamp
-        ) => pin.restamp(proof, &query, &aliases, &snapshot, deps.get(), now);
-        "server::QueryOutput::shared_proof" (output: Ref &QueryOutput, deps: Own Deps) => {
-            output.shared_proof(deps.get())
-        };
+        "server::Pin::cache_keys" (
+            pin: Ref Pin<'_>, query: Own Query, snapshot: Own Snapshot, aliases: Own Vec<Alias>,
+            digest: Own Text
+        ) => pin.cache_keys(&query, &snapshot, &aliases, &digest);
+        "server::Pin::query_with_proofs" (
+            pin: Ref Pin<'_>, query: Own Query, snapshot: Own Snapshot, aliases: Own Vec<Alias>,
+            held: Own Held
+        ) => pin.query_with_proofs(&query, &snapshot, &aliases, held.get());
+        "server::QueryOutput::shared_proofs" (output: Ref &QueryOutput) => output.shared_proofs();
         "server::QueryOutput::into_parts" (output: Own QueryOutput) => output.into_parts();
         "server::point::PointRead::finish" (read: Own PointRead, seen: Own Observation) => {
+            read.finish(seen)
+        };
+        "server::point::ReadCheck::finish" (read: Own ReadCheck, seen: Own Observation) => {
             read.finish(seen)
         };
         "server::flow::Pending::demand_for" (pending: Ref &Pending, target: Own Name) => {
@@ -496,6 +529,10 @@ calls! {
         "server::Server::pin" (server: Ref &Server, caller: Ref &Caller, revision: Own Text) => {
             server.pin(caller, &revision)
         };
+        "server::Pin::named_call" (pin: Ref Pin<'_>, call: Own Request) => {
+            pin.named_call(call.call())
+        };
+        "descriptor::Catalog::manifest" (catalog: Ref &Catalog) => catalog.manifest();
         "descriptor::Catalog::service_symbol" (catalog: Ref &Catalog) => catalog.service_symbol();
         "descriptor::Catalog::api_service" (catalog: Ref &Catalog) => catalog.api_service();
         "descriptor::Catalog::resources" (catalog: Ref &Catalog) => catalog.resources();
@@ -508,6 +545,7 @@ calls! {
         "server::flow::Ready::plan" (ready: Ref &Ready) => ready.plan();
         "server::flow::Pending::plan" (pending: Ref &Pending) => pending.plan();
         "server::point::PointRead::demand" (read: Ref &PointRead) => read.demand();
+        "server::point::ReadCheck::demand" (read: Ref &ReadCheck) => read.demand();
         "server::flow::Pending::obligation" (pending: Ref &Pending) => pending.obligation();
         "server::flow::Pending::batch_failures" (pending: Ref &Pending) => pending.batch_failures();
         "server::flow::Ready::failed_requests" (ready: Ref &Ready) => ready.failed_requests();
@@ -548,6 +586,9 @@ calls! {
         "client::Client::receive_malformed" (client: Client, ticket: Own Ticket) => {
             client.receive_malformed(ticket)
         };
+        "client::Client::finish" (
+            client: Client, ticket: Own Ticket, delivery: Own Delivery, now: Own Timestamp
+        ) => client.finish(ticket, delivery, now);
         "client::Client::receive" (
             client: Client, ticket: Own Ticket, response: Own Response, now: Own Timestamp
         ) => client.receive(ticket, &response, now);

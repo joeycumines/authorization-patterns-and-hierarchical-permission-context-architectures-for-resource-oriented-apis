@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Display::fmt (Diagnostic UnsupportedProto2 (Place "a" [])) []
+= (pair (Ok unit) ["a" ": " "required fields, groups and default values are not supported"])

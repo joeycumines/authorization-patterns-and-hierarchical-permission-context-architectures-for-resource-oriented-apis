@@ -1,0 +1,2 @@
+request::gateway::GatewayError::PartialEq::eq InvalidQuery InvalidQuery
+= true

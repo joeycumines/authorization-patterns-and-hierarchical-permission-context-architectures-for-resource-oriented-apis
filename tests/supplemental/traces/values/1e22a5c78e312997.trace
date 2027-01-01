@@ -1,0 +1,4 @@
+client::Verdict::Debug::fmt Allow [false]
+= (pair (Err unit) ["Allow"])
+policy::ErrorPolicy::Debug::fmt FailClosed [false true]
+= (pair (Err unit) ["FailClosed"])

@@ -3,9 +3,10 @@ import Suite.Etag
 
 /-! §§3.4 and 3.8. A team reached by the alias `latest`, on both sides of the
     projection cache. The alias is resolved afresh for enforcement and for the
-    query, the shared proof forgets it, and a later session gets the proof back
-    under its own token and the earliest deadline. A moved alias, a changed
-    claim or a passed deadline is a miss, and a hidden target is not disclosed. -/
+    query, the shared proof forgets it, and a later session is answered from the
+    proof under its own token and the earliest deadline. After a moved alias, a
+    changed claim or a passed deadline the answer is computed again, and a
+    hidden target has no key. -/
 open Aeneas.Bounded authz
 namespace ReuseCheck
 set_option Elab.async false
@@ -30,9 +31,9 @@ def seconds (n : Nat) : freshness.Timestamp := ⟨UScalar.hcast .I64 (UScalar.wr
 def to (n : name.Name) (v : alias.Visibility) : Slice alias.Alias := one (.Resolved latest n v)
 def gone : Slice alias.Alias := one (.Missing latest)
 def query : context.Query := ⟨t%"widgets.example",one latest,.ScopedClaims,none⟩
-def first : context.Snapshot := ⟨⟨t%"t1",none⟩,seconds 2000,seconds 1500⟩
-def second : context.Snapshot := ⟨⟨t%"t2",none⟩,seconds 3000,seconds 1800⟩
-def deps (claims : Str := t%"c1") : server.cache.Dependencies := ⟨⟨t%"auth",⟨1,by decide⟩,⟨4,by decide⟩⟩,claims⟩
+def state : freshness.Standing := .Current (some ⟨t%"auth",⟨1,by decide⟩,⟨4,by decide⟩⟩)
+def first : context.Snapshot := ⟨⟨t%"t1",state⟩,seconds 2000,seconds 1500⟩
+def second : context.Snapshot := ⟨⟨t%"t2",state⟩,seconds 3000,seconds 1800⟩
 
 /-- Alice, pinned at `r1`. -/
 def pinned : Result (core.result.Result server.Pin server.Status) := do
@@ -60,46 +61,51 @@ def callAnswers : List Enforced := [
   .Ok (.Ready ⟨one (.List teamB),nil,nil,some (plan (.Concrete teamB)),nil⟩),
   .Err ⟨.Single .NotFound,t%"widgets.example",nil⟩]
 
-abbrev Reused := core.result.Result (Option context.Response) server.QueryError
-abbrev Life := core.result.Result server.QueryOutput server.QueryError × Option Str ×
-  Option (server.cache.SharedProof × Str × freshness.Timestamp × Slice policy.Alert) × List (Option Str) × List Reused
+abbrev Answer := core.result.Result server.QueryOutput server.QueryError
+abbrev Life := List (Slice Str) × Answer × Slice server.cache.SharedProof × List (Str × freshness.Timestamp) × List Answer
 def life : Result (Option Life) := do
   match ← pinned with
   | .Err _ => return none
   | .Ok pin =>
-  let miss ← server.cache.Pin.cache_key pin query (to teamB .Readable) (deps)
-  let served ← server.point.Pin.query_with_aliases pin query first (to teamB .Readable)
+  let keys := fun aliases claims => server.cache.Pin.cache_keys pin query first aliases claims
+  let served ← server.cache.Pin.query_with_proofs pin query first (to teamB .Readable) ⟨t%"c1",nil,seconds 1000⟩
   match served with
   | .Err _ => return none
   | .Ok output =>
-  let proof ← server.cache.QueryOutput.shared_proof output (deps)
-  match proof with
-  | none => return none
-  | some proof =>
-  let hit := fun aliases claims now => server.cache.Pin.restamp pin proof query aliases second (deps claims) (seconds now)
-  let keys := [← server.cache.Pin.cache_key pin query (to teamB .Hidden) (deps),
-    ← server.cache.Pin.cache_key pin query nil (deps t%""),
-    ← server.cache.Pin.cache_key pin query (to ⟨t%"",nil⟩ .Readable) (deps)]
-  return some (served,miss,some (proof,← server.cache.SharedProof.impl.key proof,← server.cache.SharedProof.expires proof,← server.QueryOutput.impl.alerts output),keys,[
-    ← hit (to teamB .Readable) t%"c1" 1000,← hit (to teamC .Readable) t%"c1" 1000,
-    ← hit (to teamB .Readable) t%"c2" 1000,← hit (to teamB .Readable) t%"c1" 1800,
-    ← hit (to ⟨t%"",nil⟩ .Readable) t%"c1" 1000])
+  let proofs ← server.cache.QueryOutput.shared_proofs output
+  let again := fun aliases claims now => server.cache.Pin.query_with_proofs pin query second aliases ⟨claims,proofs,seconds now⟩
+  return some ([← keys (to teamB .Readable) t%"c1",← keys (to teamB .Hidden) t%"c1",← keys (to teamB .Readable) t%"",
+      ← keys (to ⟨t%"",nil⟩ .Readable) t%"c1"],served,proofs,
+    ← proofs.val.mapM (fun proof => do return (← server.cache.SharedProof.key proof,← server.cache.SharedProof.impl.expires proof)),[
+    ← again (to teamB .Readable) t%"c1" 1999,← again (to teamC .Readable) t%"c1" 1999,
+    ← again (to teamB .Readable) t%"c2" 1999,← again (to teamB .Readable) t%"c1" 2000,
+    ← again (to ⟨t%"",nil⟩ .Readable) t%"c1" 1999])
 
 def sets : Slice context.KeySet := ⟨[
   ⟨⟨1,by decide⟩,⟨[t%"widgets.compare",t%"widgets.create",t%"widgets.get",t%"widgets.inspect",t%"widgets.search",
     t%"widgets.setDisplayName",t%"widgets.setItemLabel",t%"widgets.setItemOwner",t%"widgets.setOwner",
     t%"widgets.setReaderOwner",t%"widgets.setReviewer",t%"widgets.setSummary",t%"widgets.update"],by change 13 < UScalarTy.Usize.size; decide⟩⟩,
   ⟨⟨2,by decide⟩,one t%"widgets.list"⟩],by change 2 < UScalarTy.Usize.size; decide⟩
-def contexts (requested : Slice name.Name) : Slice context.Context := one ⟨teamB,requested,
-  ⟨[⟨.Resource teamB,⟨1,by decide⟩,.Deny,nil⟩,⟨.Resource teamB,⟨2,by decide⟩,.Allow,nil⟩],by change 2 < UScalarTy.Usize.size; decide⟩,false⟩
-def reply (token : Str) (expires : freshness.Timestamp) : context.Response :=
-  ⟨⟨t%"widgets.example",Suite.expectedTag,t%"alice/1",token,expires⟩,.ScopedClaims,sets,contexts (one latest),⟨0,by decide⟩⟩
-/-- Each part is length-prefixed; the tag is 66 bytes long. -/
-def key : Str := ⟨⟨b%"proof/1:0:15:widgets.example66:".val ++ Suite.expectedTag.bytes.val ++
-  b%"11:v1:auth:1:45:alice2:c119:companies/A/teams/Bscoped".val,by decide +kernel⟩⟩
-def whole : Life := (.Ok ⟨reply t%"t1" (seconds 1500),nil,t%"alice",seconds 2000,⟨0,by decide⟩⟩,some key,
-  some (⟨key,.ScopedClaims,sets,contexts nil,seconds 2000⟩,key,seconds 2000,nil),[none,none,none],
-  [.Ok (some (reply t%"t2" (seconds 1800))),.Ok none,.Ok none,.Ok none,.Err ⟨.Fault,nil⟩])
+def claims (team : name.Name) : Slice context.Group :=
+  ⟨[⟨.Resource team,⟨1,by decide⟩,.Deny,nil⟩,⟨.Resource team,⟨2,by decide⟩,.Allow,nil⟩],by change 2 < UScalarTy.Usize.size; decide⟩
+def reply (token : Str) (expires : freshness.Timestamp) (team : name.Name) : context.Response :=
+  ⟨⟨t%"widgets.example",Suite.expectedTag,t%"alice/1",token,expires⟩,.ScopedClaims,sets,one ⟨team,one latest,claims team,false⟩,⟨0,by decide⟩⟩
+/-- What Alice's answers rest on. Each part follows its length; the tag is 66 bytes long. She brought neither grants nor
+    limits, which is spelled `-0:+0:` and has this SHA-256 digest. -/
+def basis (digest : Str) : List Std.U8 := b%"proof/2:0:15:widgets.example66:".val ++ Suite.expectedTag.bytes.val ++
+  b%"11:v1:auth:1:45:alice66:\"d61f5d6544b98224707406cad371b977897ff77e2683edc6535f220f19ed3877\"2:".val ++ digest.bytes.val ++ b%"s".val
+def c1 : Str := ⟨⟨basis t%"c1",by decide +kernel⟩⟩
+def c2 : Str := ⟨⟨basis t%"c2",by decide +kernel⟩⟩
+def key : Str := ⟨⟨basis t%"c1" ++ b%"19:companies/A/teams/B".val,by decide +kernel⟩⟩
+def computed : Slice Std.Usize := one ⟨0,by decide⟩
+def whole : Life := ([one key,nil,nil,nil],
+  .Ok ⟨reply t%"t1" (seconds 1500) teamB,nil,c1,computed,seconds 2000⟩,
+  one ⟨c1,teamB,claims teamB,sets,seconds 2000⟩,[(key,seconds 2000)],[
+  .Ok ⟨reply t%"t2" (seconds 1800) teamB,nil,c1,nil,seconds 3000⟩,
+  .Ok ⟨reply t%"t2" (seconds 1800) teamC,nil,c1,computed,seconds 3000⟩,
+  .Ok ⟨reply t%"t2" (seconds 1800) teamB,nil,c2,computed,seconds 3000⟩,
+  .Ok ⟨reply t%"t2" (seconds 1800) teamB,nil,c1,computed,seconds 3000⟩,
+  .Err ⟨.Fault,nil⟩])
 
 kernel_reduction alias_calls : calls = .ok callAnswers
 kernel_reduction cached_life : life = .ok (some whole)

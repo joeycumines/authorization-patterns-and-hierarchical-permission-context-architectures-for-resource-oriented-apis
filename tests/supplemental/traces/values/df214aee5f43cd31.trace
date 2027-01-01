@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic MissingDeclaration (Place "" []))
+= (Diagnostic MissingDeclaration (Place "" []))

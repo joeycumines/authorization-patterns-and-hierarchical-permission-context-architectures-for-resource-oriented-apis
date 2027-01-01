@@ -91,15 +91,20 @@ theorem Scheduled.outer {s a m target hidden cs k invalid allow result}
     (h : Scheduled s a m target hidden cs none (Outer s a k invalid allow) result) (fit : AuthorityFits a) :
     BeforeEffects a (2*cs.val.length) result.2 := by
   have before : Queue a 0 0 (Outer s a k invalid allow).tasks := Queue.empty a 0 0
-  obtain ⟨queue,judged⟩ := h.keeps before (by simp [InSlot])
+  obtain ⟨queue,judged,_⟩ := h.keeps before (by simp [InSlot])
   rw [Nat.zero_add] at queue
   have checks := h.checks_only (by simp [ChecksOnly,Outer,Initial])
   have same := judged.same
   refine ⟨queue,checks,List.length_eq_zero_iff.mp judged.effects,List.length_eq_zero_iff.mp judged.statuses,
-    List.length_eq_zero_iff.mp judged.verdicts,?_,?_⟩ <;>
-    rw [same]
-  · exact fit.alerts
-  · nofun
+    List.length_eq_zero_iff.mp judged.verdicts,?_,?_,?_⟩
+  · rw [same]; exact fit.alerts
+  · rw [same]; nofun
+  · unfold Opened; rw [same]; exact Nat.zero_le _
+
+/-- The checks of the operation change nothing about how the items of a batch are bound. -/
+theorem Scheduled.whole {s a m target hidden cs k invalid allow result}
+    (h : Scheduled s a m target hidden cs none (Outer s a k invalid allow) result) : result.2.batch = none := by
+  rw [(h.keeps (Queue.empty a 0 0) (by simp [InSlot])).2.1.same]; rfl
 
 theorem Follow.accepted {run next step} (h : Follow run next (.Ok step)) :
     ∃ q, run (.Ok (),q) ∧ next q (.Ok step) := by

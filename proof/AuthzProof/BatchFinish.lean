@@ -47,7 +47,7 @@ theorem AddPartial.framed {b p out} {n cost} (step : AddPartial b p out)
   rcases step with ⟨_,ts,append,rfl⟩ | ⟨_,rfl⟩
   · have valid : Queued b.authority n (cost+1) (TaskFor .PartialBatch b.denial) :=
       ⟨⟨by simp [TaskFor],by simp [TaskFor],by simp [TaskFor]⟩,Nat.zero_le _,by simp [TaskFor]⟩
-    exact (Slotted.enqueued (q := {p with tasks := ts}) h ⟨h.queue.add valid append,.refl _⟩).framed ne small
+    exact (Slotted.enqueued (q := {p with tasks := ts}) h ⟨h.queue.add valid append,.refl _,by simp [append]⟩).framed ne small
   exact h.framed ne (by omega)
 
 theorem after_framed {b : BatchSetup} {cost} (ready : ReadyForItems b cost)
@@ -103,7 +103,7 @@ theorem finish {b cost} (ready : ReadyForItems b cost)
     mt ShapeBound.below.mp (Nat.not_lt.mpr (Nat.le_of_eq last.symm))
   have prior : Slotted b.authority b.plan.items.val.length cost (b.frame v) :=
     ⟨ready.base.queue.more (Nat.zero_le _) (Nat.le_refl _),size.status.trans last,
-      size.order.trans last,size.effects.trans last,ready.base.alerts,ready.base.parents⟩
+      size.order.trans last,size.effects.trans last,ready.base.alerts,ready.base.parents,ready.base.opened⟩
   have cap := ready.space
   unfold Work at cap
   have := call_room
@@ -111,7 +111,7 @@ theorem finish {b cost} (ready : ReadyForItems b cost)
     ready.checks ready.rules (by omega)
   refine ⟨?_,?_⟩
   · dsimp only [body,cursor]
-    unfold Pending.batch_loop.body
+    unfold Pending.schedule_batch_loop.body
     open_join itemCount
     have reached : ¬ i < itemCount := stop
     rw [ite_eq_right reached]

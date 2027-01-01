@@ -1,0 +1,22 @@
+descriptor::Catalog::interpret @"wellknown.pb" "wellknown.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Ok #1)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+&server::Server::pin #1 #2 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::cache_keys (server::Server::pin #1 #2 "r1") (Query "widgets.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::replica (Revision "a" 1 1) 1 Retired) (Timestamp 200 0) (Timestamp 300 0)) [] "(server::Caller::new (CallerIdentity \"alice\" \"alice\"))"
+= ["proof/2:0:15:widgets.example66:\"90e541912e99462af85b0029fbe9ee27fdb70e7ccf904afaadf35fb1b0cedeee\"8:v1:a:1:15:alice66:\"d61f5d6544b98224707406cad371b977897ff77e2683edc6535f220f19ed3877\"54:(server::Caller::new (CallerIdentity \"alice\" \"alice\"))g0:"]
+server::Pin::query_with_aliases (server::Server::pin #1 #2 "r1") (Query "widgets.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::replica (Revision "a" 1 1) 1 Retired) (Timestamp 200 0) (Timestamp 300 0)) []
+= (Err (QueryError Unavailable []))
+server::Pin::query_permission_contexts (server::Server::pin #1 #2 "r1") (Query "widgets.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::replica (Revision "a" 1 1) 1 Retired) (Timestamp 200 0) (Timestamp 300 0))
+= (Err (QueryError Unavailable []))
+server::Server::query_permission_contexts #1 #2 (Query "widgets.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::replica (Revision "a" 1 1) 1 Retired) (Timestamp 200 0) (Timestamp 300 0))
+= (Err (QueryError Unavailable []))
+context::Snapshot::expires (Snapshot (freshness::Source::replica (Revision "a" 1 1) 1 Retired) (Timestamp 200 0) (Timestamp 300 0))
+= (Timestamp 200 0)
+server::Pin::query_with_proofs (server::Server::pin #1 #2 "r1") (Query "widgets.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::replica (Revision "a" 1 1) 1 Retired) (Timestamp 200 0) (Timestamp 300 0)) [] (Reuse "(server::Caller::new (CallerIdentity \"alice\" \"alice\"))" [] (Timestamp 50 0))
+= (Err (QueryError Unavailable []))

@@ -63,16 +63,18 @@ pub enum ReplicaState {
     Retired,
 }
 
-struct Replica {
-    revision: Revision,
-    state: ReplicaState,
-}
-
 /// Trusted facts supplied by the revision authority. A client token alone
 /// is never a freshness source.
 pub struct Source {
     token: SnapshotToken,
-    replica: Option<Replica>,
+    standing: Standing,
+}
+
+enum Standing {
+    /// The only source. It is always current.
+    Current(Option<Revision>),
+    /// One of several, which can be behind what a caller has seen.
+    Replica(Revision, ReplicaState),
 }
 
 /// A malformed host-supplied freshness source or reference-codec revision.
@@ -396,10 +398,20 @@ pub(crate) fn push_number(out: &mut String, mut value: u64) {
 impl Source {
     /// One current source: the host pins grants and descriptors together and
     /// assigns the same token only to identical snapshots for this subject.
+    /// No proof is shared from it (§3.8), see [`Self::current_at`].
     pub fn current(token: &str) -> Result<Self, SourceError> {
         Ok(Self {
             token: SnapshotToken::new(token)?,
-            replica: None,
+            standing: Standing::Current(None),
+        })
+    }
+
+    /// One current source, which also names the revision of all policy data it
+    /// reads. Name another revision whenever any of that data changes.
+    pub fn current_at(token: &str, revision: Revision) -> Result<Self, SourceError> {
+        Ok(Self {
+            token: SnapshotToken::new(token)?,
+            standing: Standing::Current(Some(revision)),
         })
     }
 
@@ -419,15 +431,23 @@ impl Source {
         };
         Ok(Self {
             token: revision.to_token(),
-            replica: Some(Replica { revision, state }),
+            standing: Standing::Replica(revision, state),
         })
+    }
+
+    /// The revision of the policy data behind this source, if the host named it.
+    pub fn revision(&self) -> Option<&Revision> {
+        match &self.standing {
+            Standing::Current(revision) => revision.as_ref(),
+            Standing::Replica(revision, _) => Some(revision),
+        }
     }
 
     /// Check an untrusted `min_snapshot_token` and return the reply token.
     /// A current source ignores the floor. A replica checks its syntax before
     /// reporting availability, and compares counters only within an epoch.
     pub fn fence(&self, floor: Option<&str>) -> Result<&SnapshotToken, FenceError> {
-        let Some(replica) = &self.replica else {
+        let Standing::Replica(revision, state) = &self.standing else {
             return Ok(&self.token);
         };
         if let Some(token) = floor
@@ -436,17 +456,16 @@ impl Source {
             let Some(requested) = token_parts(token) else {
                 return Err(FenceError::InvalidFloor);
             };
-            let revision = &replica.revision;
             if requested.authority == revision.authority
                 && (requested.epoch > revision.epoch
                     || requested.epoch == revision.epoch
-                        && (replica.state == ReplicaState::FloorUnplaceable
+                        && (*state == ReplicaState::FloorUnplaceable
                             || requested.counter > revision.counter))
             {
                 return Err(FenceError::Unavailable);
             }
         }
-        if replica.state == ReplicaState::Retired {
+        if *state == ReplicaState::Retired {
             return Err(FenceError::Unavailable);
         }
         Ok(&self.token)

@@ -11,7 +11,7 @@ use crate::trace::codec::val;
 use crate::trace::val::{Val, con, text};
 use authz::policy::Fault;
 use authz::request::{Address, Plan};
-use authz::server::{Code, Obligation, Pending, Ready, Status, Visibility};
+use authz::server::{Code, Effect, Obligation, Pending, ReadCheck, Ready, Status, Visibility};
 use authz::{Atom, Name, Pattern};
 
 /// The state of a row that policies and handlers can observe.
@@ -122,6 +122,7 @@ fn obligation(pending: &Pending) -> &'static str {
         Obligation::FilterParents { .. } => "FilterParents",
         Obligation::FilterItems { .. } => "FilterItems",
         Obligation::Destination { .. } => "Destination",
+        Obligation::BatchAliases => "BatchAliases",
         Obligation::PartialBatch => "PartialBatch",
         Obligation::HandlerPolicy(_) => "HandlerPolicy",
         Obligation::DeploymentPolicy(_) => "DeploymentPolicy",
@@ -400,10 +401,12 @@ impl World<'_> {
             }
             Obligation::HandlerPolicy(name) | Obligation::DeploymentPolicy(name) => {
                 let name = if lie == Lie::Rows { "stray" } else { name };
-                con(
-                    "Policy",
-                    [text(name), text(&revision), val(!choices.rarely(3))],
-                )
+                let outcome = if choices.rarely(3) {
+                    con("Denied", [con("none", []), con("none", [])])
+                } else {
+                    con("Allowed", [])
+                };
+                con("Policy", [text(name), text(&revision), outcome])
             }
             _ => panic!("an obligation has no evidence"),
         }
@@ -585,6 +588,12 @@ impl World<'_> {
             1 => {
                 let pin = self.pin(choices, session)?;
                 let aliases = self.aliases(choices);
+                if let Val::List(aliases) = &aliases {
+                    for alias in aliases {
+                        let copy = session.call("alias::Alias::Clone::clone", [alias.clone()]);
+                        assert_eq!(copy, *alias, "a copy is another alias");
+                    }
+                }
                 let args = [pin, call, aliases];
                 let step = session.call("server::Pin::authorize_with_aliases", args.clone());
                 if step.args("Ok").is_some() {
@@ -628,6 +637,7 @@ impl World<'_> {
         };
         // A batch decides about its items too, and about having none.
         let is_batch = self.api.is_batch(&call);
+        let is_delete = self.api.is_delete(&call);
         let mut filtered = !self.api.filters_items(&call);
         let mut value = session.call("server::Pin::authorize", [pin.clone(), call]);
         let mut sites = None;
@@ -663,11 +673,27 @@ impl World<'_> {
         let members = sites
             .iter()
             .all(|(_, name)| self.rows.get(name).presence == Presence::Member);
-        let allowed = sites
+        let denied = sites
             .iter()
-            .all(|(key, name)| self.allows(session, &pin, key, name));
+            .find(|(key, name)| !self.allows(session, &pin, key, name));
+        let allowed = denied.is_none();
         let ready = outcome(session, &value) == "Ready";
-        assert!(!ready || allowed, "ready without permission for {sites:?}");
+        if let Some((key, name)) = denied.filter(|_| ready) {
+            // A Delete with `allow_missing` may say that it found nothing to
+            // whoever can see that the row is missing (§4.3).
+            let slot = value.slot().expect("a ready call");
+            let ready: &Ready = session.get(slot).expect("a ready call");
+            let is_idle = matches!(ready.effects(), [Effect::NoChange]);
+            let is_missing = self.rows.get(name).presence != Presence::Member;
+            let args = [pin.clone(), val(name)];
+            let is_shown = session.call("server::Pin::may_report_missing", args);
+            assert!(
+                is_delete && is_idle && is_missing && is_shown == val(true),
+                "ready without {key} on {name}"
+            );
+            session.saw("settle/nothing".into());
+            return;
+        }
         if members && allowed {
             assert_ne!(
                 outcome(session, &value),
@@ -775,7 +801,10 @@ impl World<'_> {
                     session.saw(format!("check/{allowed}"));
                 }
             }
+            14 if choices.rarely(2) => self.phases(choices, session),
             14 => self.hide(choices, session),
+            _ if choices.rarely(3) => self.serve(choices, session),
+            _ if choices.rarely(3) => self.name(choices, session),
             _ => self.settle(choices, session),
         }
     }
@@ -812,7 +841,7 @@ impl World<'_> {
         let [seen, blank] = [found, unknown].map(|aliases| {
             let args = [pin.clone(), call.clone(), Val::List(aliases)];
             let value = session.call("server::Pin::authorize_with_aliases", args);
-            self.decide(session, value)
+            self.decide(session, value, None)
         });
         let [(seen, by_item), (blank, blank_by_item)] = [seen, blank];
         // The operation of a partial batch passed, so its items have results.
@@ -842,9 +871,179 @@ impl World<'_> {
         }
     }
 
+    /// A batch whose names are all looked up at once, and one that waits for
+    /// those of its items until its operation is authorized. Which of them it
+    /// is must not matter (§4.3).
+    fn phases(&mut self, choices: &mut Choices<'_>, session: &mut Session) {
+        let api = self.api;
+        let requests = (0..16).map(|_| {
+            let request = api.request(choices);
+            (request.call(choices.pick(ENCODINGS)), request)
+        });
+        let Some((call, request)) = { requests }.find(|(call, _)| api.is_batch(call)) else {
+            return;
+        };
+        let Some(pin) = self.pin(choices, session) else {
+            return;
+        };
+        let Val::List(aliases) = self.aliases(choices) else {
+            unreachable!("a list of aliases")
+        };
+        let (early, late) = aliases.split_at(choices.below(aliases.len() + 1));
+        let args = |aliases: &[Val]| [pin.clone(), call.clone(), Val::List(aliases.to_vec())];
+        let two = session.call("server::Pin::authorize_in_phases", args(early));
+        // A name of the operation has to be looked up before that is decided.
+        let plan = two.slot().and_then(|slot| {
+            let waiting = session.get(slot).and_then(Pending::plan);
+            waiting.or_else(|| session.get(slot).and_then(Ready::plan))
+        });
+        let is_early = late.is_empty()
+            || plan.is_some_and(|plan| {
+                let checks = plan.checks().iter();
+                let names = checks.map(|check| check.supplied()).chain(request.parent());
+                !{ names }.any(|name| late.iter().any(|alias| applies(alias, name)))
+            });
+        let one = session.call("server::Pin::authorize_with_aliases", args(&aliases));
+        let items = [pin.clone(), Val::List(late.to_vec())];
+        let two = self.decide(session, two, Some(items));
+        if !is_early {
+            session.saw("phases/late".into());
+            return;
+        }
+        let one = self.decide(session, one, None);
+        // Names that nobody asked for show no fault.
+        if let [Some(status)] = &one.0[..]
+            && status.code() == Code::ServerFault
+        {
+            session.saw("phases/fault".into());
+            return;
+        }
+        let same = one.0.len() == two.0.len()
+            && one.0.iter().zip(&two.0).all(|pair| match pair {
+                (Some(one), Some(two)) => one.wire_eq(two),
+                (one, two) => one.is_none() && two.is_none(),
+            });
+        assert!(
+            same && one.1 == two.1,
+            "{one:?} at once is {two:?} in phases"
+        );
+        session.saw(format!("phases/{}", one.0.iter().any(Option::is_some)));
+    }
+
+    /// A policy in the service's own code reads the names in a request, checks
+    /// a key, and refuses with what it found.
+    fn name(&mut self, choices: &mut Choices<'_>, session: &mut Session) {
+        let api = self.api;
+        let calls: Vec<_> = (0..4).map(|_| api.any_call(choices)).collect();
+        let Some(pin) = self.pin(choices, session) else {
+            return;
+        };
+        for call in calls {
+            let args = [pin.clone(), call.clone()];
+            let named = session.call("server::Pin::named_call", args.clone());
+            if named.args("Ok").is_none() {
+                session.saw(format!("name/{}", outcome(session, &named)));
+                continue;
+            }
+            let named = con("server::Pin::named_call", args.clone());
+            let path = text(&api.text_path(choices, &call));
+            let texts = session.call("server::named::NamedCall::texts", [named, path]);
+            let spelling = match texts.args("Ok") {
+                Some([Val::List(texts)]) => texts.first().and_then(Val::slot),
+                _ => None,
+            };
+            if let Some(spelling) = spelling {
+                let one = Val::Slot(spelling);
+                let copy =
+                    session.call("server::named::ReportSpelling::Clone::clone", [one.clone()]);
+                let other = Val::Slot(copy.slot().expect("a copy is an object"));
+                let same =
+                    session.call("server::named::ReportSpelling::PartialEq::eq", [one, other]);
+                assert_eq!(same, val(true), "a copy is another spelling");
+            }
+            let target = Name::parse(api.name(choices)).unwrap_or_else(|_| Name::root());
+            let key = api.keys[choices.below(api.keys.len())].clone();
+            let asked = [pin.clone(), text(&key), con("some", [val(target)])];
+            let point = session.call("server::Pin::check", asked);
+            let refused = point.args("Denied").and_then(|_| point.slot());
+            let is_false = choices.rarely(6);
+            let status = if is_false {
+                let args = [text(&api.domain)];
+                session.call("server::Status::not_found", args).slot()
+            } else {
+                refused
+            };
+            let step = session.call("server::Pin::authorize", args);
+            let waits = step.slot().and_then(|slot| session.get::<Pending>(slot));
+            let Some(pending) = waits else {
+                continue;
+            };
+            let (Obligation::HandlerPolicy(policy) | Obligation::DeploymentPolicy(policy)) =
+                pending.obligation()
+            else {
+                panic!("the interceptor decides what a policy may read");
+            };
+            let option = |slot: Option<usize>| match slot {
+                Some(slot) => con("some", [Val::Slot(slot)]),
+                None => con("none", []),
+            };
+            let denied = con("Denied", [option(status), option(spelling)]);
+            let evidence = con("Policy", [text(policy), text(pending.revision()), denied]);
+            let slot = step.slot().expect("a call that waits");
+            let args = [Val::Slot(slot), evidence];
+            let answer = session.call("server::flow::Pending::resume", args);
+            let slot = answer.slot().expect("a refusal");
+            let refusal: &Status = session.get(slot).expect("a refusal");
+            let expected = if is_false {
+                Code::ServerFault
+            } else {
+                Code::PermissionDenied
+            };
+            assert_eq!(refusal.code(), expected);
+            if !is_false {
+                assert_eq!(refusal.permission(), status.map_or("", |_| key.as_str()));
+            }
+            session.saw(format!("name/{is_false}/{}", spelling.is_some()));
+        }
+    }
+
+    /// Whether the served reads show a resource, which an alias to it needs.
+    fn serve(&mut self, choices: &mut Choices<'_>, session: &mut Session) {
+        let name = Name::parse(self.api.name(choices)).unwrap_or_else(|_| Name::root());
+        let Some(pin) = self.pin(choices, session) else {
+            return;
+        };
+        let args = [pin, val(&name)];
+        session.call("server::Pin::may_report_missing", args.clone());
+        let mut found = session.call("server::Pin::check_served_read", args);
+        if let Some(slot) = found.slot() {
+            let read = session.get::<ReadCheck>(slot).expect("an open check");
+            assert_eq!(read.demand().target(), &name);
+            let revision = read.revision().to_owned();
+            let demand = con("server::point::ReadCheck::demand", [Val::Slot(slot)]);
+            let is_false = choices.rarely(6);
+            let seen = if is_false { "other" } else { &revision };
+            let seen = self.observation(session, &name, seen, Some(demand), true);
+            let args = [Val::Slot(slot), seen];
+            found = session.call("server::point::ReadCheck::finish", args);
+            assert_eq!(is_false, found.args("Err").is_some());
+        }
+        let shown = ["Readable", "Hidden"].map(|name| (name, con(name, [])));
+        let shown = shown.into_iter().find_map(|(name, shown)| {
+            (found == shown || found == con("Ok", [shown])).then_some(name)
+        });
+        session.saw(format!("serve/{}", shown.unwrap_or(found.outcome())));
+    }
+
     /// The refusal of a call, or of each item of a partial batch, once the
     /// policy has decided. The flag says which.
-    fn decide(&mut self, session: &mut Session, mut value: Val) -> (Vec<Option<Status>>, bool) {
+    /// `items` has the pin and the names for a batch that asks for them late.
+    fn decide(
+        &mut self,
+        session: &mut Session,
+        mut value: Val,
+        items: Option<[Val; 2]>,
+    ) -> (Vec<Option<Status>>, bool) {
         let plain = &mut Choices::new(&[]);
         loop {
             let Some(slot) = value.slot() else {
@@ -867,9 +1066,27 @@ impl World<'_> {
             if obligation(pending) == "Destination" {
                 return (vec![None], false);
             }
+            if obligation(pending) == "BatchAliases" {
+                let [pin, aliases] = items.clone().expect("names for the items");
+                let revision = text(pending.revision());
+                let args = [pin, Val::Slot(slot), revision, aliases];
+                value = session.call("server::Pin::resolve_batch", args);
+                continue;
+            }
             value = self.resume(plain, session, slot, Lie::None);
         }
     }
+}
+
+/// Whether an alias is for a name or for a part that it begins with.
+fn applies(alias: &Val, name: &str) -> bool {
+    let Val::Con(_, args) = alias else {
+        return false;
+    };
+    let ends = name.match_indices('/').map(|(end, _)| end);
+    { ends }
+        .chain([name.len()])
+        .any(|end| Name::parse(&name[..end]).is_ok_and(|prefix| args.first() == Some(&val(prefix))))
 }
 
 /// The parts of the first constructor of this name.
@@ -907,6 +1124,7 @@ fn create<'a>(choices: &mut Choices<'_>, session: &mut Session, api: &'a Api) ->
     }
     session.call("server::Server::domain", [Val::Slot(server)]);
     session.call("server::Server::descriptor_etag", [Val::Slot(server)]);
+    session.call("server::Server::manifest", [Val::Slot(server)]);
     let callers = callers(choices, session, api, style);
     let mut rows = Rows(Vec::new());
     for _ in 0..choices.below(5) {

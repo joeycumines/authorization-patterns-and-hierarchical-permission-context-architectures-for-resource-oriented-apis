@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic InvalidServiceName (Place "a" []))
+= (Diagnostic InvalidServiceName (Place "a" []))

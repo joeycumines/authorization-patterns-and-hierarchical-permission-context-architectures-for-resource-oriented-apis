@@ -441,22 +441,20 @@ theorem bind_message (d m) : Post (request.bind_message_with_aliases d m aliases
 theorem bind_call (c d call) {plan} (run : request.bind_with_aliases c d call aliases = .ok (.Ok plan)) : Placed G plan := by
   have all : Post (request.bind_with_aliases c d call aliases) fun r => ∀ p, r = .Ok p → Placed G p := by
     unfold request.bind_with_aliases
+    refine Post.past fun r => Post.past fun cf => ?_
     split
-    all_goals
-      refine Post.past fun r => Post.past fun cf => ?_
+    · refine Post.bind (bind_message src _ _) fun plan h => ?_
       split
-      · refine Post.bind (bind_message src _ _) fun plan h => ?_
-        split
-        · exact Post.ret fun _ e => by cases e; exact h
-        · refine Post.past fun _ => Post.ite (fun _ => Post.past fun _ => Post.bind (check_chosen_ids h) fun _ h => Post.ret fun _ e => by cases e; exact h) fun _ => ?_
-          refine Post.past fun _ => Post.ite (fun _ => ?_) fun _ => Post.ret fun _ e => by cases e; exact h
-          refine Post.past fun _ => Post.past fun _ => Post.past fun _ => Post.past fun _ => ?_
-          refine Post.ite (fun _ => ?_) fun _ => ?_ <;> exact Post.ret fun _ e => by cases e; exact h
-      · rename_i residual
-        intro r run p e
-        subst e
-        rcases residual with ⟨⟨⟩⟩ | e
-        cases run
+      · exact Post.ret fun _ e => by cases e; exact h
+      · refine Post.past fun _ => Post.ite (fun _ => Post.past fun _ => Post.bind (check_chosen_ids h) fun _ h => Post.ret fun _ e => by cases e; exact h) fun _ => ?_
+        refine Post.past fun _ => Post.ite (fun _ => ?_) fun _ => Post.ret fun _ e => by cases e; exact h
+        refine Post.past fun _ => Post.past fun _ => Post.past fun _ => Post.past fun _ => ?_
+        refine Post.ite (fun _ => ?_) fun _ => ?_ <;> exact Post.ret fun _ e => by cases e; exact h
+    · rename_i residual
+      intro r run p e
+      subst e
+      rcases residual with ⟨⟨⟩⟩ | e
+      cases run
   exact all _ run _ rfl
 
 end

@@ -1,2 +1,0 @@
-context::Group::Clone::clone (Group (Resource (Name "companies/A" ["companies" "A"])) 1 Deny [(Resource (Name "" [])) (Collection (Name "" []))])
-= (Group (Resource (Name "companies/A" ["companies" "A"])) 1 Deny [(Resource (Name "" [])) (Collection (Name "" []))])

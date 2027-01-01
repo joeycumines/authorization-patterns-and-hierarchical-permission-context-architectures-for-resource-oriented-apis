@@ -54,13 +54,13 @@ theorem inspect (body : Iter α → Result (ControlFlow (Iter α) (Checked Unit)
 def Site (c : descriptor.Catalog) (s : policy.ScopedCeiling) :=
   Then (Scope c s.scope) fun _ => Then (Ceiling.Meaning s.ceiling) fun _ => Accept ()
 
-theorem sites {p} (input : PolicyInput p) (c : descriptor.Catalog) :
-    Gives Eq (policy.expand.Policy.validate_sites p c) (Inspect (Site c) p.ceilings.val) := by
-  refine inspect (policy.expand.Policy.validate_sites_loop.body c) _ _ rfl ?_
+theorem sites (c : descriptor.Catalog) (sites : Slice policy.ScopedCeiling) (strings : ∀ s ∈ sites.val, Ceiling.Strings s.ceiling) :
+    Gives Eq (policy.expand.validate_sites c sites) (Inspect (Site c) sites.val) := by
+  refine inspect (policy.expand.validate_sites_loop.body c) _ _ rfl ?_
   intro s mem rest
-  unfold policy.expand.Policy.validate_sites_loop.body Site
+  unfold policy.expand.validate_sites_loop.body Site
   refine known rfl (tries (scope_gives _ _) (fun _ _ => ?_) (fun _ => ⟨_,rfl,.err⟩))
-  exact tries (Ceiling.validate s.ceiling (input.sites s mem)) (fun _ _ => ret Inspected.next)
+  exact tries (Ceiling.validate s.ceiling (strings s mem)) (fun _ _ => ret Inspected.next)
     (fun _ => ⟨_,rfl,.err⟩)
 
 /-- The API declares a Get or a List of the resource, so the permissions of those methods decide who can name it. -/
@@ -190,7 +190,7 @@ theorem validate {p} (input : PolicyInput p) {c} (fit : Authoring.ServiceBound c
   unfold policy.expand.validate Validation
   refine pick_iff ShapeBound.below (fun _ => ret rfl) (fun _ => ?_)
   refine tries roles (fun _ _ => ?_) (fun _ => ⟨_,rfl,rfl⟩)
-  refine tries (sites input c) (fun _ _ => ?_) (fun _ => ⟨_,rfl,rfl⟩)
+  refine tries (sites c p.ceilings input.sites) (fun _ _ => ?_) (fun _ => ⟨_,rfl,rfl⟩)
   have bare : alloc.vec.Vec.is_empty p.boundaries = .ok (decide (p.boundaries.val = [])) := by
     cases h : p.boundaries.val <;> simp [alloc.vec.Vec.is_empty,h]
   cases direct with

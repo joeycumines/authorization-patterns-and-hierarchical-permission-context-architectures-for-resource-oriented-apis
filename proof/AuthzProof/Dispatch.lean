@@ -141,12 +141,51 @@ def Initial (a : server.Authority) (domain : Str) (kind : server.ReadKind)
     (errors : policy.ErrorPolicy) : Pending :=
   ⟨a.revision,a.subject,domain,a.alerts,alloc.vec.Vec.new _,alloc.vec.Vec.new _,errors,
     none,alloc.vec.Vec.new _,⟨0,by decide⟩,alloc.vec.Vec.new _,alloc.vec.Vec.new _,
-    ⟨false,false,false,none⟩,alloc.vec.Vec.new _,none,⟨0,by decide⟩,none,false,false,pb%"",false,false,kind,none,alloc.vec.Vec.new _⟩
+    ⟨false,false,false,none⟩,alloc.vec.Vec.new _,none,⟨0,by decide⟩,none,false,false,pb%"",false,false,kind,none,alloc.vec.Vec.new _,⟨0,by decide⟩,none⟩
 
 theorem start (a : server.Authority) (domain : Str) (kind) (errors) :
     Pending.start a domain kind errors = .ok (Initial a domain kind errors) := by
   simp only [Pending.start,textClone,alloc.string.String.from_str,alloc.string.String.new,Handler.alerts_clone,bind_ok]
   rfl
+
+theorem alias_copy (x : alias.Alias) : alias.Alias.Insts.CoreCloneClone.clone x = .ok x := by
+  cases x <;> simp [alias.Alias.Insts.CoreCloneClone.clone,alias.Visibility.Insts.CoreCloneClone.clone,nameClone]
+
+def Boundaries (s : server.Server) : Slice policy.document.Boundary :=
+  match s.store.projection with
+  | .Direct => ⟨[], by decide⟩
+  | _ => s.store.policy.boundaries
+
+theorem boundaries_for (s : server.Server) :
+    server.Server.boundaries s = .ok (Boundaries s) := by
+  unfold Boundaries server.Server.boundaries
+  cases s.store.projection <;> rfl
+
+/-- What a call keeps when the names of its items are to be looked up only once its operation is authorized: the call, and
+    what it was authorized with, so that it cannot go on under anything else. -/
+def Deferral (phased : Bool) (plan : request.Plan) (s : server.Server) (a : server.Authority) (call : request.Call)
+    (aliases : Mappings) : Option server.flow.Deferred :=
+  if phased && !decide (plan.items.val = []) then
+    some ⟨⟨call.rpc,call.encoding,call.body⟩,aliases,s.descriptor_etag,Boundaries s,a.principal,a.session⟩
+  else none
+
+theorem deferred (phased : Bool) (plan : request.Plan) (s : server.Server) (a : server.Authority) (call : request.Call)
+    (aliases : Mappings) :
+    server.flow.Deferred.of phased plan s a call aliases = .ok (Deferral phased plan s a call aliases) := by
+  cases phased with
+  | false => rfl
+  | true =>
+    have limits : alloc.slice.Slice.to_vec policy.document.Boundary.Insts.CoreCloneClone (Boundaries s) = .ok (Boundaries s) := by
+      refine alloc.vec.CloneVec.clone_eq_self_iff.mpr fun b _ => ?_
+      change policy.document.Boundary.Insts.CoreCloneClone.clone b = _
+      simp only [policy.document.Boundary.Insts.CoreCloneClone.clone,bind_ok,textClone,CatalogReady.copyPattern]
+    have body : alloc.slice.Slice.to_vec core.clone.CloneU8 call.body = .ok call.body :=
+      alloc.vec.CloneVec.clone_eq_self_iff.mpr fun _ _ => rfl
+    have names : alloc.slice.Slice.to_vec alias.Alias.Insts.CoreCloneClone aliases = .ok aliases :=
+      alloc.vec.CloneVec.clone_eq_self_iff.mpr fun x _ => alias_copy x
+    simp [server.flow.Deferred.of,Deferral,request.Call.to_encoded,alloc.string.String.from_str,body,names,limits,
+      boundaries_for,textClone,empty]
+    cases plan.items.val <;> rfl
 
 def TaskFor (work : server.Obligation) (diagnostic : server.Status) : server.flow.Task :=
   ⟨work,diagnostic,alloc.vec.Vec.new _,.CheckOnly,alloc.vec.Vec.new _⟩
@@ -200,9 +239,9 @@ def Enforced (a : server.Authority) (status : Reply → Prop) (out : Reply) :=
     | .Ok _ => r
     | .Err e => .Err {e with alerts := a.alerts}
 
-theorem enforce {s a call aliases status}
-    (law : Gives Eq (server.Server.dispatch s a call aliases) status) :
-    Gives Eq (server.Server.enforce s a call aliases) (Enforced a status) := by
+theorem enforce {s a call aliases phased status}
+    (law : Gives Eq (server.Server.dispatch s a call aliases phased) status) :
+    Gives Eq (server.Server.enforce s a call aliases phased) (Enforced a status) := by
   unfold server.Server.enforce Enforced
   refine SchemaRules.bind_fact law (fun r _ => ?_)
   cases r with
@@ -222,7 +261,7 @@ def Body (domain k : Str) (bind : Option request.Plan → Prop)
     | some plan => prepare plan reply
 
 theorem dispatch (s : server.Server) (live : Resident s.store.catalog) (a : server.Authority)
-    (call : request.Call) (aliases : Mappings) {valid : Prop}
+    (call : request.Call) (aliases : Mappings) (phased : Bool) {valid : Prop}
     (admissible : Tests (alias.Aliases.valid_for_catalog (.Verified aliases) s.store.catalog) valid)
     (bind : descriptor.Method → Option request.Plan → Prop)
     (prepare : descriptor.Method → request.Plan → Reply → Prop)
@@ -231,8 +270,8 @@ theorem dispatch (s : server.Server) (live : Resident s.store.catalog) (a : serv
       Gives Decoded (request.bind_with_aliases s.store.catalog m call (.Verified aliases)) (bind m))
     (schedule : valid → ∀ m ∈ s.store.catalog.methods.val, m.rpc = call.rpc →
       m.disposition = .Requirements → m.requirements.val ≠ [] → ∀ plan, bind m (some plan) →
-      Gives Eq (Pending.prepare s a m plan) (prepare m plan)) :
-    Gives Eq (server.Server.dispatch s a call aliases)
+      Gives Eq (Pending.prepare s a m plan (Deferral phased plan s a call aliases)) (prepare m plan)) :
+    Gives Eq (server.Server.dispatch s a call aliases phased)
       (Dispatch s a call valid (fun m k => Body (Domain s) k (bind m) (prepare m))) := by
   unfold server.Server.dispatch Dispatch
   obtain ⟨_,check,allowed⟩ := admissible
@@ -262,7 +301,7 @@ theorem dispatch (s : server.Server) (live : Resident s.store.catalog) (a : serv
       refine known call ?_
       conv => arg 3;ext;simp only [unique,exists_eq_left]
       cases view with
-      | yes => exact schedule ok m spec.mem spec.1 disposition ne _ ((unique _).mpr rfl)
+      | yes => exact known (deferred ..) <| schedule ok m spec.mem spec.1 disposition ne _ ((unique _).mpr rfl)
       | no => exact denied
 
 #print axioms primary

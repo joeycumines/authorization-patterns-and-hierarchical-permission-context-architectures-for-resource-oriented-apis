@@ -1,0 +1,2 @@
+client::ClientError::Display::fmt (Descriptors TooLarge) [false]
+= (pair (Err unit) ["cannot interpret client descriptors"])

@@ -43,7 +43,7 @@ private def permit (key : Str) : policy.Rule :=
   ⟨root, ⟨[key], by change 1 < UScalarTy.Usize.size; decide⟩, .Permit, none, false, false, false, ⟨0, by decide⟩⟩
 
 private def caller : server.Authority :=
-  ⟨⟨[permit listKey.key], by decide⟩, emptyVec, pb%"alice", pb%"alice", .Unrestricted, pb%"r1"⟩
+  ⟨⟨[permit listKey.key], by decide⟩, emptyVec, pb%"alice", pb%"alice", .Unrestricted, pb%"", pb%"r1"⟩
 
 example :
     server.first_static_denial srv listMethod ⟨[parentCheck], by decide⟩ caller domain false =

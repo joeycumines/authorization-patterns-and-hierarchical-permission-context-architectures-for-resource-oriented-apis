@@ -303,7 +303,7 @@ theorem applied {p t e q} (h : AppliesFor p t e (.Ok (),q)) (here : t ∈ p.task
     · cases eq; exact (row_seen h (reasoned.needs t here)).1
     · cases h
   case HandlerPolicy.Policy | DeploymentPolicy.Policy =>
-    rcases h with ⟨_, ⟨_, h⟩ | ⟨_, h⟩⟩ | ⟨_, h⟩ <;> cases h; exact .refl p
+    rw [PolicyReport.passed h |>.2.2.2]; exact .refl p
   case Resolve.Matches key range rev rows =>
     rcases h with ⟨_, h⟩ | ⟨_, h⟩
     · cases needs : t.needs.val with

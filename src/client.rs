@@ -2,12 +2,14 @@
 //! snapshot before either expiry or the current profile is considered.
 
 pub use crate::alias::AliasHint;
-use crate::context::{Context, Group, KeySet, Kind, Profile, Query, Response, Scope, Stamp};
+use crate::context::{
+    Context, ContextError, Group, KeySet, Kind, Profile, Query, Response, Scope, Stamp,
+};
 use crate::descriptor::{Catalog, Disposition, Method, MethodEffect};
 use crate::domain::in_domain;
 use crate::freshness::Timestamp;
 use crate::policy::Ceiling;
-use crate::request::{Address, Call, Check};
+use crate::request::{Address, Call, Check, Encoding};
 use crate::{Atom, Name, Pattern, Region};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -175,6 +177,9 @@ pub enum Rejection {
 pub enum Receipt {
     /// Stale dispatch or wrong session. No state change.
     Ignored,
+    /// The current fetch ended without a reply. The evidence and the floor
+    /// stay, until the evidence expires.
+    Unchanged,
     /// The current single snapshot was dropped. Its floor is retained.
     Cleared(Rejection),
     /// A valid envelope, but not one complete Grant-Shaped root snapshot.
@@ -213,7 +218,18 @@ impl Receipt {
 
 /// A dispatch ticket is consumed on delivery. It belongs to one service
 /// and sign-in even before the first reply establishes a subject. Deliver
-/// it to the client that issued it; drop it on a transport error.
+/// it to the client that issued it. If no reply comes, [`Client::finish`] it
+/// with [`Delivery::TransportError`] or drop it.
+///
+/// One ticket is worth one delivery:
+/// ```compile_fail,E0382
+/// use authz::client::{Client, Delivery, Ticket};
+/// use authz::freshness::Timestamp;
+/// fn twice(client: &mut Client, ticket: Ticket, now: Timestamp) {
+///     let _ = client.finish(ticket, Delivery::TransportError, now);
+///     let _ = client.finish(ticket, Delivery::Malformed, now);
+/// }
+/// ```
 pub struct Ticket {
     service: String,
     session: String,
@@ -221,6 +237,21 @@ pub struct Ticket {
     maximum: Profile,
     floor: Option<String>,
     retention: Retention,
+}
+
+/// How a fetch ended, with what came back.
+#[derive(Clone)]
+pub enum Delivery {
+    /// The body of a successful reply, as it was received.
+    RawBytes { encoding: Encoding, bytes: Vec<u8> },
+    /// A successful reply that the host's own codec decoded.
+    Typed(Response),
+    /// A successful reply that the host's own codec could not decode.
+    Malformed,
+    /// No reply came, or an error that says nothing about permissions.
+    TransportError,
+    /// The host gave the fetch up.
+    Cancelled,
 }
 
 /// Choose by the answers the client needs, not by server implementation.
@@ -1698,8 +1729,38 @@ impl Client {
         }
     }
 
+    /// End a fetch, whatever came of it. After an authoritative
+    /// `PERMISSION_DENIED`, call [`Self::invalidate`] instead.
+    pub fn finish(&mut self, ticket: Ticket, delivery: Delivery, now: Timestamp) -> Receipt {
+        let (encoding, bytes) = match delivery {
+            Delivery::RawBytes { encoding, bytes } => (encoding, bytes),
+            Delivery::Typed(response) => return self.receive(ticket, &response, now),
+            Delivery::Malformed => return self.receive_malformed(ticket),
+            Delivery::TransportError | Delivery::Cancelled => {
+                if !self.take(&ticket) {
+                    return Receipt::Ignored;
+                }
+                return Receipt::Unchanged;
+            }
+        };
+        let decoded = match encoding {
+            Encoding::Protobuf => Response::decode_protobuf(&bytes),
+            Encoding::ProtoJson => Response::decode_protojson(&bytes),
+        };
+        match decoded {
+            Ok(response) => self.receive(ticket, &response, now),
+            Err(ContextError::UnknownProfile) => {
+                if !self.take(&ticket) {
+                    return Receipt::Ignored;
+                }
+                self.reject(Rejection::WrongProfile)
+            }
+            Err(_) => self.receive_malformed(ticket),
+        }
+    }
+
     /// A reply arrived but failed wire decoding. For a transport failure
-    /// instead, drop the ticket without calling this method.
+    /// instead, drop the ticket or [`Self::finish`] it as one.
     pub fn receive_malformed(&mut self, ticket: Ticket) -> Receipt {
         if !self.take(&ticket) {
             return Receipt::Ignored;

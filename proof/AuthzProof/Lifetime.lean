@@ -28,14 +28,14 @@ open ContextWire (Encoding)
 /-! ## The service -/
 
 /-- What reaches the service: any event of `ServerHistory`, a call that arrives over HTTP, or a context query, asked directly, through a pin
-    with the aliases the host verified, or of a proof the host shares between sessions. -/
+    with the aliases the host verified, or answered from proofs the host shares between sessions. -/
 inductive Act where
   | serve (input : Input)
   | web (caller : server.Caller) (revision : Str) (rest : Transcoding.Rest) (aliases : Mappings)
   | ask (caller : server.Caller) (q : context.Query) (snapshot : context.Snapshot)
   | relay (caller : server.Caller) (revision : Str) (q : context.Query) (snapshot : context.Snapshot) (aliases : Mappings)
   | reuse (caller : server.Caller) (revision : Str) (q : context.Query) (snapshot : context.Snapshot) (aliases : Mappings)
-      (proof : server.cache.SharedProof) (deps : server.cache.Dependencies) (now : freshness.Timestamp)
+      (reuse : server.cache.Reuse)
 
 /-- An answered query, with the service as it was. -/
 structure Post where
@@ -50,7 +50,6 @@ inductive Seen where
   | served (e : ServerHistory.Event)
   | refused (status : server.Status)
   | unanswered (e : server.QueryError)
-  | missed
   | noRoute (e : request.gateway.GatewayError)
   | noCall (e : request.gateway.GatewayError)
   | posted (p : Post)
@@ -64,12 +63,6 @@ def Posts (seen : List (Seen × server.Server)) : List Post := seen.flatMap (·.
 
 def noted (s : server.Server) (caller : server.Caller) (q : context.Query) (snapshot : context.Snapshot) (aliases : Mappings) : QueryReply → Seen
   | .Ok out => .posted ⟨s, caller, q, snapshot, aliases, out.response⟩
-  | .Err e => .unanswered e
-
-def shared (s : server.Server) (caller : server.Caller) (q : context.Query) (snapshot : context.Snapshot) (aliases : Mappings) :
-    core.result.Result (Option context.Response) server.QueryError → Seen
-  | .Ok (some r) => .posted ⟨s, caller, q, snapshot, aliases, r⟩
-  | .Ok none => .missed
   | .Err e => .unanswered e
 
 /-- Call sequencing only: a query leaves the service as it was. -/
@@ -92,10 +85,10 @@ def act (s : server.Server) : Act → Result (Seen × server.Server)
     match ← server.Server.pin s caller revision with
     | .Err status => return (.refused status, s)
     | .Ok pin => return (noted s caller q snapshot aliases (← server.point.Pin.query_with_aliases pin q snapshot aliases), s)
-  | .reuse caller revision q snapshot aliases proof deps now => do
+  | .reuse caller revision q snapshot aliases reuse => do
     match ← server.Server.pin s caller revision with
     | .Err status => return (.refused status, s)
-    | .Ok pin => return (shared s caller q snapshot aliases (← server.cache.Pin.restamp pin proof q aliases snapshot deps now), s)
+    | .Ok pin => return (noted s caller q snapshot aliases (← server.cache.Pin.query_with_proofs pin q snapshot aliases reuse), s)
 
 /-- The route the request came in on is a declared one, opened as the gateway requires. -/
 abbrev Routed (s : server.Server) (rest : Transcoding.Rest) (g : request.gateway.Gateway) : Prop :=
@@ -112,9 +105,10 @@ def Rule (s : server.Server) : Act → Seen × server.Server → Prop
   | .relay caller revision q snapshot aliases =>
     Stage (Pinned s caller revision) (fun e => (.refused e, s)) fun pin out =>
       ∃ r, Queried s pin.authority q snapshot aliases r ∧ out = (noted s caller q snapshot aliases r, s)
-  | .reuse caller revision q snapshot aliases proof deps now =>
+  | .reuse caller revision q snapshot aliases reuse =>
     Stage (Pinned s caller revision) (fun e => (.refused e, s)) fun pin out =>
-      ∃ r, ProjectionCache.Restamped pin proof q aliases snapshot deps now r ∧ out = (shared s caller q snapshot aliases r, s)
+      ∃ r basis, basis.bytes.val = ProofBasis.Spelled (ProjectionCache.Resting s pin.authority q snapshot reuse.claims_digest) ∧
+        Drawn s pin.authority q snapshot aliases basis reuse.proofs.val reuse.now r ∧ out = (noted s caller q snapshot aliases r, s)
 
 /-- A query the host can present for this caller: parsed anchors, text that is text, times in range. -/
 structure Asks (s : server.Server) (caller : server.Caller) (q : context.Query) (snapshot : context.Snapshot) : Prop where
@@ -123,19 +117,15 @@ structure Asks (s : server.Server) (caller : server.Caller) (q : context.Query) 
   room : ∀ revision a, AuthorityFor s caller revision (.Ok a) → Presentable s a.rules.val.length q
   text : Supplied caller q snapshot
 
-/-- §3.8. The proof came from an answer of this library, and the host keeps the promise of `Dependencies`: under
-    equal dependencies the rules, declarations and boundaries behind it are the ones this caller has now. -/
-structure Borrowed (s : server.Server) (caller : server.Caller) (q : context.Query) (proof : server.cache.SharedProof)
-    (later : server.cache.Dependencies) : Prop where
-  origin : ∃ (origin : server.Pin) (asked : context.Query) (before : context.Snapshot) (first : Mappings)
-      (deps : server.cache.Dependencies) (o : server.QueryOutput),
-    Queried origin.server origin.authority asked before first (.Ok o) ∧ ProjectionCache.Lends o deps (some proof) ∧
-    FreshnessComplete.RevisionValid deps.revision ∧ Utf8Valid deps.revision.authority.bytes.val ∧
-    ∀ revision pin, Pinned s caller revision (.Ok pin) → ProjectionCache.Promised origin pin deps later
-  revision : FreshnessComplete.RevisionValid later.revision
-  expiry : Time.Valid proof.proof_expiry
-  room : ∀ revision pin, Pinned s caller revision (.Ok pin) → ∀ n, Canonical n →
-    (ProjectionCache.Wanted pin q later n).text.length < UScalarTy.Usize.size
+/-- §3.8. The proofs came from replies of servers that share one cache with this one, and one history of stores. No two
+    of their callers' sessions have one digest by chance. -/
+structure Borrowed (s : server.Server) (caller : server.Caller) (q : context.Query) (snapshot : context.Snapshot)
+    (reuse : server.cache.Reuse) : Prop where
+  lent : ∃ f : ProjectionCache.Fleet, f.servers s ∧ f.callers caller ∧ f.Coherent ∧ ∀ p ∈ reuse.proofs.val, ProjectionCache.Lent f p
+  dated : ∀ r, FreshnessComplete.Dated snapshot.source = some r → ProofBasis.Sound r
+  live : ∀ revision pin, Pinned s caller revision (.Ok pin) → ∀ i,
+    ProjectionCache.Resting s pin.authority q snapshot reuse.claims_digest = some i → Storage.Addressable 1 i.bytes
+  expiry : ∀ p ∈ reuse.proofs.val, Time.Valid p.expires
 
 /-- What each event supplies in the state it meets. -/
 def Fits (i : Installation) (s : server.Server) : Act → Prop
@@ -143,8 +133,8 @@ def Fits (i : Installation) (s : server.Server) : Act → Prop
   | .web caller _ rest aliases => Invocation s caller ∧ Transcoding.Held_ i rest aliases
   | .ask caller q snapshot => Asks s caller q snapshot
   | .relay caller _ q snapshot aliases => Asks s caller q snapshot ∧ PlanNames.Targets (.Verified aliases)
-  | .reuse caller _ q snapshot aliases proof deps _ =>
-    (Asks s caller q snapshot ∧ PlanNames.Targets (.Verified aliases)) ∧ Borrowed s caller q proof deps
+  | .reuse caller _ q snapshot aliases reuse =>
+    (Asks s caller q snapshot ∧ PlanNames.Targets (.Verified aliases)) ∧ Borrowed s caller q snapshot reuse
 
 def Presents (i : Installation) : server.Server → List Act → Prop
   | _, [] => True
@@ -161,12 +151,12 @@ structure Post.Sound (i : Installation) (p : Post) : Prop where
 theorem pinned_for {s caller revision pin} (h : Pinned s caller revision (.Ok pin)) :
     pin.server = s ∧ AuthorityFor s caller revision (.Ok pin.authority) := by
   obtain ⟨_, a, b, c, d, e, f⟩ := pinned_fields h
-  exact ⟨a, _, f, by dsimp only; rw [← b, ← c, ← d, ← e]⟩
+  exact ⟨a, _, f, _, pinned_session h, by dsimp only; rw [← b, ← c, ← d, ← e]⟩
 
 theorem authority_usable {i s caller revision a} (current : Current i s) (inv : Invocation s caller) (h : AuthorityFor s caller revision (.Ok a)) :
     Usable a ∧ a.subject = caller.subject_context ∧ a.credential = caller.credential := by
   obtain ⟨⟨_ | _, _⟩, resolved, same⟩ := h
-  · cases same; exact ⟨resolution_usable current.2 inv resolved, rfl, rfl⟩
+  · obtain ⟨_, _, same⟩ := same; cases same; exact ⟨resolution_usable current.2 inv resolved, rfl, rfl⟩
   · cases same
 
 /-- One caller of one service has one set of rules, whatever revision the host names. -/
@@ -177,7 +167,7 @@ theorem authority_rules {i s caller r r' a a'} (current : Current i s) (inv : In
   obtain ⟨y, hy, ey⟩ := k
   cases ((only x).mp hx).trans ((only y).mp hy).symm
   obtain ⟨_ | _, _⟩ := x
-  · cases ex; cases ey; rfl
+  · obtain ⟨_, _, ex⟩ := ex; obtain ⟨_, _, ey⟩ := ey; cases ex; cases ey; rfl
   · cases ex
 
 /-- A query's outcome is never a call's. -/
@@ -187,9 +177,6 @@ theorem refused_aside (st) : (Seen.refused st).Aside := fun _ h => by cases h
 
 theorem noted_aside (s caller q snapshot aliases) (r : QueryReply) : (noted s caller q snapshot aliases r).Aside := fun e h => by
   cases r <;> cases h
-
-theorem shared_aside (s caller q snapshot aliases r) : (shared s caller q snapshot aliases r).Aside := fun e h => by
-  rcases r with (_ | _) | _ <;> cases h
 
 theorem act_exact {i s x} (current : Current i s) (fits : Fits i s x) :
     ∃ out, act s x = .ok out ∧ Rule s x out ∧ Current i out.2 ∧ (∀ e, out.1 = .served e → Authorization.Continues i e) ∧ ∀ p ∈ out.1.posts, p.state = s ∧ out.2 = s ∧ p.Sound i := by
@@ -252,37 +239,34 @@ theorem act_exact {i s x} (current : Current i s) (fits : Fits i s x) :
       (same ▸ asks.room _ _ auth)
     rw [same] at told
     exact ⟨_, by simp only [act, run, bind_ok, go]; rfl, .inr ⟨pin, law, out, told, rfl⟩, current, fun e h => (noted_aside _ _ _ _ _ _ e h).elim, note asks auth told⟩
-  | reuse caller revision q snapshot aliases proof deps now =>
+  | reuse caller revision q snapshot aliases reuse =>
     obtain ⟨⟨asks, targets⟩, borrowed⟩ := fits
     obtain ⟨r, _, run, rfl, only⟩ := Grants.pin current.2 asks.held revision
     have law := (only r).mpr rfl
     cases r with
     | Err st => exact ⟨_, by simp only [act, run, bind_ok]; rfl, .inl ⟨st, law, rfl⟩, current, fun e h => (refused_aside st e h).elim, quiet rfl⟩
     | Ok pin =>
-    obtain ⟨same, auth⟩ := pinned_for law
-    obtain ⟨origin, asked, before, first, was, o, answered, lent, valid, text, promise⟩ := borrowed.origin
-    obtain ⟨out, go, told⟩ := ProjectionCache.restamp_exact now answered lent (promise _ _ law) asks.names targets
-      (asks.room _ _ auth).floor ⟨valid, borrowed.revision, text⟩ (borrowed.room _ _ law)
-    have whole := told
-    have fresh : ∀ x, out = .Ok (some x) → ∃ expires, Time.Valid expires ∧
-        Projects s pin.authority q {snapshot with proof_expiry := expires, session_expiry := expires} aliases x := by
-      rintro x rfl
-      obtain ⟨_, token, expires, budget, wire, deadline, _, inside, plain, room, reply⟩ := told
-      rw [same] at inside plain room reply
-      refine ⟨expires, ?_, .inr ⟨inside, .inr ⟨plain, .inr ⟨token, expires, wire, ?_, by rw [room]; exact reply⟩⟩⟩⟩
-      · obtain ⟨bound, ⟨_, rfl⟩ | ⟨_, rfl⟩, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩ := deadline <;>
-          first | exact borrowed.expiry | exact asks.text.proof | exact asks.text.session
-      · by_cases h : AuthzProof.Freshness.EarlierInstant expires expires
-        · exact .inl ⟨h, rfl⟩
-        · exact .inr ⟨h, rfl⟩
-    refine ⟨_, by simp only [act, run, bind_ok, go]; rfl, .inr ⟨pin, law, out, whole, rfl⟩, current, fun e h => (shared_aside _ _ _ _ _ _ e h).elim, ?_⟩
-    rcases out with (_ | x) | e
-    · exact quiet rfl
-    · intro p m
-      cases List.mem_singleton.mp m
-      obtain ⟨expires, ok, told⟩ := fresh x rfl
-      exact ⟨rfl, rfl, current, asks, revision, pin.authority, {snapshot with proof_expiry := expires, session_expiry := expires}, auth, rfl, ok, ok, told⟩
-    · exact quiet rfl
+    obtain ⟨_, auth⟩ := pinned_for law
+    obtain ⟨f, member, known, one, lent⟩ := borrowed.lent
+    obtain ⟨out, basis, go, spelled, told⟩ := ProjectionCache.shared_exact one
+      ⟨member, known, current.2, asks.held, law, asks.room _ _ auth, targets, borrowed.dated, borrowed.live _ _ law⟩ lent
+    refine ⟨_, by simp only [act, run, bind_ok, go]; rfl, .inr ⟨pin, law, out, basis, spelled, told, rfl⟩, current,
+      fun e h => (noted_aside _ _ _ _ _ _ e h).elim, fun p m => ?_⟩
+    cases out with
+    | Err e => cases m
+    | Ok out =>
+    cases List.mem_singleton.mp m
+    have expiry : Time.Valid out.response.stamp.expires := by
+      obtain ⟨⟨own, least, _, lives, _⟩, _⟩ := id told
+      rcases lives.source with e | ⟨_, _, p, st, e⟩
+      · rw [e]
+        obtain ⟨_, rfl⟩ | ⟨_, rfl⟩ := least
+        · exact asks.text.proof
+        · exact asks.text.session
+      · rw [e]; exact borrowed.expiry p st.mem
+    exact ⟨rfl, rfl, current, asks, revision, pin.authority,
+      {snapshot with proof_expiry := out.response.stamp.expires, session_expiry := out.response.stamp.expires}, auth, rfl, expiry, expiry,
+      ProjectionCache.Drawn.projects told⟩
 
 /-! ## Publications -/
 
@@ -302,7 +286,8 @@ theorem Follows.same {s t} (h : Follows s t) (eq : s.store.revision = t.store.re
 theorem step_follows {i s x out} (current : Current i s) (h : Rule s x out) : Follows s out.2 := by
   cases x with
   | ask => obtain ⟨_, _, rfl⟩ := h; exact .inl rfl
-  | relay | reuse => rcases h with ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;> exact .inl rfl
+  | relay => rcases h with ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;> exact .inl rfl
+  | reuse => rcases h with ⟨_, _, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩ <;> exact .inl rfl
   | web =>
     rcases h with ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ | ⟨_, _, o, h, rfl⟩
     · exact .inl rfl
@@ -363,6 +348,11 @@ theorem runs {i s} (current : Current i s) (acts : List Act) (presents : Present
 theorem Ran.one_state {i s seen last} (ran : Ran i s seen last) {p p'} (m : p ∈ Posts seen) (m' : p' ∈ Posts seen)
     (eq : p.state.store.revision = p'.state.store.revision) : p.state = p'.state :=
   (ran.ordered p m p' m').elim (fun h => (h.same eq).symm) (fun h => h.same eq.symm)
+
+/-- The states a run answered from share one history, so one cache can serve all of them. -/
+theorem Ran.one_history {i s seen last} (ran : Ran i s seen last) : ProjectionCache.OneHistory fun t => ∃ p ∈ Posts seen, p.state = t := by
+  rintro _ _ ⟨p, m, rfl⟩ ⟨p', m', rfl⟩ _ edition
+  rw [ran.one_state m m' edition]
 
 /-! ## What the host vouches for -/
 
@@ -702,7 +692,7 @@ theorem asked_heard (ran : Ran i s seen last) {p : Post} (m : p ∈ Posts seen) 
   have ground : ContextExpands.Grounded p.state.store.catalog (Of p.state auth).rules p.q := by
     refine ⟨ProjectionContext.distinct_keys (SchemaRules.catalog_facts sound.current.1).2.2.2, ?_, usable.scopes, (sound.asks.room _ _ has).room⟩
     obtain ⟨⟨_ | _, _⟩, resolved, same⟩ := has
-    · cases same; exact RuleSites.resolution_seated sound.current.2 resolved
+    · obtain ⟨_, _, same⟩ := same; cases same; exact RuleSites.resolution_seated sound.current.2 resolved
     · cases same
   obtain ⟨fr, leaves, last_⟩ := AdviceInformed.accepted_last took
   rw [cat] at leaves

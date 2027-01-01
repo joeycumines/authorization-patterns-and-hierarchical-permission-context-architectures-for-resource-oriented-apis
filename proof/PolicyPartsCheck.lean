@@ -136,7 +136,7 @@ def only (alerts : Slice policy.Alert) : Result (Option (policy.AlertKind × Str
   | _ => return none
 
 def query (pin : server.Pin) : Result (core.result.Result Queried server.QueryError) := do
-  match ← server.point.Pin.query_permission_contexts pin ⟨t%"widgets.example",one team,.GrantShaped,none⟩ ⟨⟨t%"t1",none⟩,seconds 2000,seconds 1500⟩ with
+  match ← server.point.Pin.query_permission_contexts pin ⟨t%"widgets.example",one team,.GrantShaped,none⟩ ⟨⟨t%"t1",.Current none⟩,seconds 2000,seconds 1500⟩ with
   | .Err e => return .Err e
   | .Ok out =>
     let (taken,alerts) ← server.QueryOutput.into_parts out

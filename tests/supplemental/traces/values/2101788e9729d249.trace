@@ -1,0 +1,4 @@
+alias::Visibility::Debug::fmt OwnResource []
+= (pair (Ok unit) ["OwnResource"])
+server::QueryError::Display::fmt (QueryError Disabled []) [false true]
+= (pair (Err unit) ["permission contexts are disabled"])

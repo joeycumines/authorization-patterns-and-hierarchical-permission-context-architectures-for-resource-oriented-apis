@@ -1,0 +1,24 @@
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [] [] [] [])
+= (Err MissingHandler)
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #1)
+server::Server::new #1 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "widgets.example/Widget") (Class Read))])))] [] [] [] [] ["widgets.example/service"])
+= (Err InvalidResourceType)
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #2)
+store::Store::new #2 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Group "staff") (policy::Grant::permit (Name "companies/A/teams/B" ["companies" "A" "teams" "B"]) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Read)) (Selector Any (Class Read))])))] [(Membership "staff" "alice")] [] [] [] []) Declarations
+= (Err InvalidPrivacy)
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #3)
+server::Server::new #3 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Err MissingHandler)
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #4)
+server::Server::new #4 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Err MissingHandler)
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #5)
+store::Store::new #5 (Policy [(Role "viewer" [(Selector (Exact "widgets.example/Widget") (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::with_ceiling (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read))])) (Restricted [(Limit (Exact "bad type") Read) (Limit (Exact "widgets.example/Widget") Read) (Limit (Exact "widgets.example/Widget") Read)])))] [] [] [] [] []) Declarations
+= (Err InvalidResourceType)

@@ -1,2 +1,0 @@
-client::Rejection::Debug::fmt Malformed []
-= (pair (Ok unit) ["Malformed"])

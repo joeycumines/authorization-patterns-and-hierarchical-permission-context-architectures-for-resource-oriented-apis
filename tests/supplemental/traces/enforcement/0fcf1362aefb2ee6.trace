@@ -1,0 +1,20 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Direct
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Server::with_error_domain #2 "errors.example"
+= #3
+server::Server::domain #3
+= "errors.example"
+server::Server::descriptor_etag #3
+= "\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\""
+server::Server::manifest #3
+= (some "{\"schemaVersion\":1,\"descriptorEtag\":\"\\\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\\\"\",\"service\":\"shop.v1.Shop\",\"apiService\":\"shop.example\",\"enabledExtensions\":[],\"resources\":[{\"type\":\"shop.example/Widget\",\"plural\":\"widgets\",\"patterns\":[\"companies/{company}/widgets/{widget}\"]}],\"keys\":[{\"key\":\"service.browseCatalog\",\"resourceType\":\"shop.example/service\",\"operation\":\"browseCatalog\",\"accessClass\":\"READ\",\"explicitGrantOnly\":false,\"patterns\":[\"\"]},{\"key\":\"widgets.preview\",\"resourceType\":\"shop.example/Widget\",\"operation\":\"preview\",\"accessClass\":\"READ\",\"explicitGrantOnly\":false,\"patterns\":[\"companies/{company}/widgets/{widget}\"]},{\"key\":\"widgets.relabel\",\"resourceType\":\"shop.example/Widget\",\"operation\":\"relabel\",\"accessClass\":\"UPDATE\",\"explicitGrantOnly\":true,\"patterns\":[\"companies/{company}/widgets/{widget}\"]}],\"methods\":[{\"rpc\":\"shop.v1.Shop/BrowseCatalog\",\"input\":\"shop.v1.BrowseCatalogRequest\",\"disposition\":\"REQUIREMENTS\",\"effect\":\"READ_ONLY\",\"serverStreaming\":false,\"requirements\":[{\"key\":\"service.browseCatalog\",\"binding\":{\"target\":{\"serviceRoot\":true},\"patterns\":[\"\"],\"perItem\":false,\"wildcardVariables\":[]}}]},{\"rpc\":\"shop.v1.Shop/Preview\",\"input\":\"shop.v1.PreviewRequest\",\"disposition\":\"REQUIREMENTS\",\"effect\":\"READ_ONLY\",\"serverStreaming\":false,\"requirements\":[{\"key\":\"widgets.preview\",\"binding\":{\"target\":{\"resource\":\"name\"},\"patterns\":[\"companies/{company}/widgets/{widget}\"],\"perItem\":false,\"wildcardVariables\":[]}}]},{\"rpc\":\"shop.v1.Shop/Relabel\",\"input\":\"shop.v1.RelabelRequest\",\"disposition\":\"REQUIREMENTS\",\"effect\":\"MUTATING\",\"serverStreaming\":false,\"requirements\":[{\"key\":\"widgets.relabel\",\"binding\":{\"target\":{\"resource\":\"name\"},\"patterns\":[\"companies/{company}/widgets/{widget}\"],\"perItem\":false,\"wildcardVariables\":[]}}]}],\"messages\":[{\"name\":\"shop.v1.BrowseCatalogRequest\",\"mapEntry\":false,\"fields\":[]},{\"name\":\"shop.v1.PreviewRequest\",\"mapEntry\":false,\"fields\":[{\"name\":\"name\",\"jsonName\":\"name\",\"kind\":\"STRING\",\"repeated\":false,\"explicit\":false}]},{\"name\":\"shop.v1.RelabelRequest\",\"mapEntry\":false,\"fields\":[{\"name\":\"name\",\"jsonName\":\"name\",\"kind\":\"STRING\",\"repeated\":false,\"explicit\":false}]}],\"enums\":[]}")
+server::Caller::with_grants (server::Caller::new (CallerIdentity "alice" "alice/s1")) (Supplement [(policy::Grant::permit (Name "companies/A" ["companies" "A"]) (Roles ["viewer"])) (policy::Grant::permit (Name "companies/A/widgets/B" ["companies" "A" "widgets" "B"]) (Roles ["viewer"]))])
+= #4
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #5)
+&server::Server::pin #3 #4 "r1"
+= (Err (Status ServerFault "Authorization unavailable." "AUTHORIZATION_ERROR" "errors.example" "" "" [] []))

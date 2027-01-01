@@ -1,0 +1,4 @@
+policy::Action::Clone::clone (Class Read)
+= (Class Read)
+policy::Selector::Clone::clone (Selector Any (Class Update))
+= (Selector Any (Class Update))

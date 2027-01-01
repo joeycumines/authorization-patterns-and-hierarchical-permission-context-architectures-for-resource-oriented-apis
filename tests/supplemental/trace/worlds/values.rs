@@ -233,8 +233,9 @@ fn value(choices: &mut Choices<'_>, path: &str) -> Option<Val> {
                 [],
             ),
         },
-        "Receipt" => match choices.below(5) {
+        "Receipt" => match choices.below(6) {
             0 => con("Ignored", []),
+            5 => con("Unchanged", []),
             1 => con("Cleared", [part("Rejection", choices)?]),
             2 => con("Incomplete", [Val::Num(choices.below(3) as i128)]),
             3 => con("Rejected", [part("Rejection", choices)?]),

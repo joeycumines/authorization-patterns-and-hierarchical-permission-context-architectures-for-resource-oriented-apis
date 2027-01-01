@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Display::fmt (Diagnostic InvalidField (Place "a" [])) []
+= (pair (Ok unit) ["a" ": " "invalid field declaration"])

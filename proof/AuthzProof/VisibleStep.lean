@@ -33,12 +33,12 @@ theorem owns_scope (g : policy.Grant) (direct : Bool) :
 theorem grants_any (p : Policy) (c : descriptor.Catalog) (g : policy.Grant) :
     Tests (policy.expand.Policy.grants_any p c g) (GrantsAny p c g) := by
   refine Scan.any (policy.expand.Policy.grants_any_loop.body p g)
-    (fun k => Expansion.Eligible p g k ∧ Selection.Kept p g .Unrestricted k ∧
-      ¬ Selection.Conflict p g .Unrestricted k) rfl ?_ c.keys.val
+    (fun k => Expansion.Eligible p g k ∧ Selection.Kept p.ceilings.val g .Unrestricted k ∧
+      ¬ Selection.Conflict p.ceilings.val g .Unrestricted k) rfl ?_ c.keys.val
   intro k rest
   obtain ⟨r,reaches,near⟩ := reach k g.scope
   obtain ⟨s,selects,chosen⟩ := Selection.grant p g k.permission
-  obtain ⟨answer,run,pass⟩ := allowed p g k
+  obtain ⟨answer,run,pass⟩ := allowed p.ceilings g k
   simp only [Expansion.Eligible,← near,← chosen,← pass]
   cases r <;> cases s <;> rcases answer with (_ | _) | _ <;>
     simp [policy.expand.Policy.grants_any_loop.body,reaches,selects,run]

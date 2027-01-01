@@ -31,15 +31,15 @@ structure Routing (valid : AliasesOK) (bind : Binding) (prepare : Preparation)
   enforce : valid s.store.catalog aliases → ∀ m ∈ s.store.catalog.methods.val, m.rpc = call.rpc →
     m.disposition = .Requirements → m.requirements.val ≠ [] → ∀ p,
     bind s.store.catalog m call aliases (some p) →
-      Gives Eq (Pending.prepare s a m p) (prepare s a m p)
+      Gives Eq (Pending.prepare s a m p none) (prepare s a m p)
 
 section
 variable {valid : AliasesOK} {bind : Binding} {prepare : Preparation}
 
 theorem intercept {s a call aliases} (ready : Serving s)
     (rules : Routing valid bind prepare s a call aliases) :
-    Gives Eq (server.Server.enforce s a call aliases) (Intercept valid bind prepare s a call aliases) :=
-  Enforcement.enforce (dispatch s ready.store.live a call aliases rules.mappings
+    Gives Eq (server.Server.enforce s a call aliases false) (Intercept valid bind prepare s a call aliases) :=
+  Enforcement.enforce (dispatch s ready.store.live a call aliases false rules.mappings
     (fun m => bind s.store.catalog m call aliases) (prepare s a) rules.interpret rules.enforce)
 
 theorem immediate {s caller} (ready : Serving s) (inv : Invocation s caller)

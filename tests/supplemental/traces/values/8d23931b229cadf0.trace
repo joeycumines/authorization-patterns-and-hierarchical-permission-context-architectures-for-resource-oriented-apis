@@ -1,0 +1,2 @@
+policy::Selector::class "a" Create
+= (Selector (Exact "a") (Class Create))

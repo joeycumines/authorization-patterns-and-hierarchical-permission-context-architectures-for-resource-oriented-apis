@@ -28,7 +28,7 @@ theorem forbid (scope : name.Name) (selection : policy.Selection) :
 theorem caller (id session : Str) :
     server.Caller.new ⟨id,session⟩ = .ok
       (if id.bytes.val = [] ∨ session.bytes.val = [] then .Err .InvalidSubject else
-       .Ok ⟨id,session,.Unrestricted,.Supplement ⟨[],by decide⟩⟩) := by
+       .Ok ⟨id,session,.Unrestricted,⟨[],by decide⟩,.Supplement ⟨[],by decide⟩⟩) := by
   have empty (s : Str) : core.str.Str.is_empty s = .ok (decide (s.bytes.val = [])) := textIsEmpty s
   by_cases hi : id.bytes.val = [] <;> by_cases hs : session.bytes.val = [] <;>
     simp [server.Caller.new,empty,textFrom,hi,hs,alloc.vec.Vec.new]
@@ -38,6 +38,9 @@ theorem with_grants (c : server.Caller) (grants : server.ResolvedGrants) :
 
 theorem with_ceiling (c : server.Caller) (ceiling : policy.Ceiling) :
     server.Caller.with_ceiling c ceiling = .ok {c with credential := ceiling} := rfl
+
+theorem with_scoped_ceilings (c : server.Caller) (ceilings : alloc.vec.Vec policy.ScopedCeiling) :
+    server.Caller.with_scoped_ceilings c ceilings = .ok {c with sites := ceilings} := rfl
 
 theorem protobuf (path : Str) (body : Slice Std.U8) :
     request.Call.protobuf path body = .ok ⟨path,.Protobuf,body⟩ := rfl

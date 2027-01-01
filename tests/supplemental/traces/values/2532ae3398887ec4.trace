@@ -1,2 +1,0 @@
-client::Verdict::Debug::fmt Allow [false]
-= (pair (Err unit) ["Allow"])

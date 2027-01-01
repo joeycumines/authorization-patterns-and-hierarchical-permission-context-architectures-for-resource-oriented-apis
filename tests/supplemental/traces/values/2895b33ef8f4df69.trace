@@ -1,0 +1,4 @@
+domain::PatternError::Display::fmt InvalidSegment []
+= (pair (Ok unit) ["expected alternating literals and {id} segments"])
+descriptor::register::module::Module::Clone::clone (Module [(Api none [])] [] [(ModuleRpc "a" true (Other 3) (Place "a" []))])
+= (Module [(Api none [])] [] [(ModuleRpc "a" true (Other 3) (Place "a" []))])

@@ -1,0 +1,4 @@
+client::Rejection::Clone::clone Expired
+= Expired
+client::Rejection::Clone::clone Malformed
+= Malformed

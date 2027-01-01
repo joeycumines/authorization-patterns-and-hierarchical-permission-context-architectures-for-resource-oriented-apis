@@ -1,0 +1,4 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic DuplicateOption (Place "a" []))
+= (Diagnostic DuplicateOption (Place "a" []))
+descriptor::Standard::Clone::clone BatchCreate
+= BatchCreate

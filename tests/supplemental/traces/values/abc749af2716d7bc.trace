@@ -1,0 +1,2 @@
+policy::Selector::class "a" Admin
+= (Selector (Exact "a") (Class Admin))

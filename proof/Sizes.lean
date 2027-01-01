@@ -153,7 +153,7 @@ noncomputable def contexts (n : Nat) : Bool :=
     | some pin =>
       let at_ (s : Nat) : freshness.Timestamp := ⟨UScalar.hcast .I64 (UScalar.wrap .U64 s),⟨0,by decide⟩⟩
       match ← server.point.Pin.query_permission_contexts pin
-          ⟨t%"widgets.example",slice (each (fun k => [widget k]) [] n),.GrantShaped,none⟩ ⟨⟨t%"t1",none⟩,at_ 2000,at_ 1500⟩ with
+          ⟨t%"widgets.example",slice (each (fun k => [widget k]) [] n),.GrantShaped,none⟩ ⟨⟨t%"t1",.Current none⟩,at_ 2000,at_ 1500⟩ with
       | .Err e => return match e.kind with | .InvalidQuery => decide (1024 < n) | _ => false
       | .Ok out => return decide (n ≤ 1024) && (← server.QueryOutput.impl.response out).contexts.val.length == n
   match run with | .ok b => b | _ => false

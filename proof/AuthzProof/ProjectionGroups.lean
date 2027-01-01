@@ -349,14 +349,14 @@ theorem key_set_id_exact (sets : alloc.vec.Vec context.KeySet) (keys : alloc.vec
     (sorted : keys.val.Pairwise (Lt text)) (some_ : keys.val ≠ []) (room : sets.val.length + 1 < UScalarTy.Usize.size) :
     ∃ id out, context.key_set_id sets keys = .ok (id, out) ∧ Table out.val ∧
       (∃ s ∈ out.val, s.id = id ∧ s.keys = keys) ∧
-      (out = sets ∨ ∃ s, out.val = sets.val ++ [s] ∧ s.id = id) := by
+      (out = sets ∨ ∃ s, out.val = sets.val ++ [s] ∧ s.id = id ∧ s.keys = keys) := by
   have walk : ⦃⌜True⌝⦄ context.key_set_id_loop0 sets keys ⟨0, by decide⟩
       ⦃⇓ r => ⌜Table r.2.val ∧ (∃ s ∈ r.2.val, s.id = r.1 ∧ s.keys = keys) ∧
-        (r.2 = sets ∨ ∃ s, r.2.val = sets.val ++ [s] ∧ s.id = r.1)⌝⦄ := by
+        (r.2 = sets ∨ ∃ s, r.2.val = sets.val ++ [s] ∧ s.id = r.1 ∧ s.keys = keys)⌝⦄ := by
     refine loop_total (σ := Std.Usize) (fun i => i.val ≤ sets.val.length ∧ ∀ s ∈ sets.val.take i.val, s.keys ≠ keys)
       (fun i => sets.val.length - i.val)
       (fun r : Std.I32 × alloc.vec.Vec context.KeySet => Table r.2.val ∧ (∃ s ∈ r.2.val, s.id = r.1 ∧ s.keys = keys) ∧
-        (r.2 = sets ∨ ∃ s, r.2.val = sets.val ++ [s] ∧ s.id = r.1)) ?_ (⟨0, by decide⟩ : Std.Usize) ⟨Nat.zero_le _, by simp⟩
+        (r.2 = sets ∨ ∃ s, r.2.val = sets.val ++ [s] ∧ s.id = r.1 ∧ s.keys = keys)) ?_ (⟨0, by decide⟩ : Std.Usize) ⟨Nat.zero_le _, by simp⟩
       (by simp [LoopBound.steps]; omega)
     rintro i ⟨le, fresh⟩
     refine total_iff.mpr fun _ => ?_
@@ -373,7 +373,7 @@ theorem key_set_id_exact (sets : alloc.vec.Vec context.KeySet) (keys : alloc.vec
       simp only [lt, ite_false, rj, lift, copy, ro, bind_ok]
       have num : (UScalar.hcast .I32 j : Std.I32) = IScalar.wrap .I32 ((sets.val.length + 1 : Nat) : Int) := by rw [← ej]; rfl
       refine ⟨_, rfl, ⟨fun k s h => ?_, fun s m => ?_, ?_⟩, ⟨⟨UScalar.hcast .I32 j, keys⟩, by rw [eo]; exact List.mem_append_right _ List.mem_cons_self, rfl, rfl⟩,
-        .inr ⟨⟨UScalar.hcast .I32 j, keys⟩, eo, rfl⟩⟩
+        .inr ⟨⟨UScalar.hcast .I32 j, keys⟩, eo, rfl, rfl⟩⟩
       · rw [eo] at h
         by_cases l : k < sets.val.length
         · rw [List.getElem?_append_left l] at h; exact t.ids k s h

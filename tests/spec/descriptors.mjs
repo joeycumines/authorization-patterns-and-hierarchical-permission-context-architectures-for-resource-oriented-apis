@@ -47,7 +47,8 @@ export function fields(bytes) {
   return out;
 }
 
-const isBytes = (value) => value instanceof Uint8Array;
+export const VARINT = 0;
+const LENGTH = 2;
 
 function varints(bytes) {
   const out = [];
@@ -60,18 +61,20 @@ function varints(bytes) {
   return out;
 }
 
-/** One message, with the last value of a singular field and every value of a repeated one. */
+/** One message, with the last value of a singular field and every value of a
+ *  repeated one. A field with another wire type than its own is an unknown one. */
 class Record {
   constructor(bytes) { this.fields = fields(bytes); }
-  all(number) { return this.fields.filter(([n, v]) => n === number && isBytes(v)).map(([, v]) => v); }
+  all(number, own = LENGTH) { return this.fields.filter(([n, , wire]) => n === number && wire === own).map(([, v]) => v); }
   has(number) { return this.all(number).length > 0; }
   string(number) { const all = this.all(number); return all.length ? decoded(all.at(-1)) : ''; }
   strings(number) { return this.all(number).map((v) => decoded(v)); }
   /** A repeated enum, packed or not. */
   numbers(number) {
-    return this.fields.filter(([n]) => n === number).flatMap(([, v]) => (isBytes(v) ? varints(v) : [Number(v)]));
+    return this.fields.filter(([n]) => n === number)
+      .flatMap(([, v, wire]) => (wire === LENGTH ? varints(v) : wire === VARINT ? [Number(v)] : []));
   }
-  number(number) { const found = this.fields.filter(([n, v]) => n === number && !isBytes(v)); return found.length ? Number(found.at(-1)[1]) : 0; }
+  number(number) { return Number(this.all(number, VARINT).at(-1) ?? 0); }
   flag(number) { return this.number(number) !== 0; }
   records(number) { return this.all(number).map((v) => new Record(v)); }
   /** A singular message, whose parts on the wire merge. */
@@ -170,7 +173,7 @@ export class Descriptors {
         ...(guard ? { guard: { accessClass: GUARD_CLASSES[guard.number(1)], operation: guard.string(2), explicitGrantOnly: guard.flag(3) }, recursive } : {}),
         outputOnly: behavior.includes(OUTPUT_ONLY), identifier: behavior.includes(IDENTIFIER),
         message: !!type, repeatedOrMap, proto3Optional: field.flag(17),
-        ...(field.fields.some(([n]) => n === 9) ? { oneof: oneofs[field.number(9)] } : {}),
+        ...(field.all(9, VARINT).length ? { oneof: oneofs[field.number(9)] } : {}),
       };
       if (type && this.messages.get(type)?.options?.flag(MAP_ENTRY)) {
         const value = this.messages.get(type).record.records(2).find((f) => f.number(3) === 2);

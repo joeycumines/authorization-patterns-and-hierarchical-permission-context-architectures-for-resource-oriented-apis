@@ -1,4 +1,0 @@
-server::Handlers::none
-= (Handlers [] [] [] [] [] [])
-alias::Visibility::Clone::clone OwnResource
-= OwnResource

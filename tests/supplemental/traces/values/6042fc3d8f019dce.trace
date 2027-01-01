@@ -1,4 +1,0 @@
-policy::Selector::class "a" Read
-= (Selector (Exact "a") (Class Read))
-policy::evolution::MethodPart::Clone::clone Shape
-= Shape

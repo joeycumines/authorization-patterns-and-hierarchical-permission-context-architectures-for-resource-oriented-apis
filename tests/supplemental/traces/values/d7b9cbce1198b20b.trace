@@ -1,4 +1,0 @@
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-descriptor::register::diagnose::Diagnostic::Debug::fmt (Diagnostic TooLarge (Place "a" [])) [false true]
-= (pair (Err unit) ["a"])

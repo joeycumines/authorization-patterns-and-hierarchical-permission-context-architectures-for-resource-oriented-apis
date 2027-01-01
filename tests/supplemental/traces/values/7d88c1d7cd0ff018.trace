@@ -1,0 +1,4 @@
+domain::PatternError::Display::fmt InvalidSegment []
+= (pair (Ok unit) ["expected alternating literals and {id} segments"])
+policy::AlertKind::PartialEq::eq PrivateRule NonUniqueResource
+= false

@@ -1,0 +1,4 @@
+policy::ErrorPolicy::Clone::clone FailClosed
+= FailClosed
+client::Receipt::Clone::clone (Cleared WrongService)
+= (Cleared WrongService)

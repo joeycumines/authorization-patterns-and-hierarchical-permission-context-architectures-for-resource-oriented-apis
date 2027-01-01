@@ -1,14 +1,16 @@
 //! Role selectors, ceilings and pointwise decisions (§§1.2, 3.2–3.3).
 
 use crate::Name;
-use crate::descriptor::{AccessClass, Permission};
+use crate::descriptor::{AccessClass, Permission, same_texts};
 use alloc::string::String;
 use alloc::vec::Vec;
 
 mod document;
 mod evolution;
 mod expand;
+pub(crate) mod spelling;
 pub use document::{Assignment, Boundary, Membership, Policy, Recipient, Role, VisibleParent};
+use evolution::same_text;
 pub use evolution::{
     CapabilityDiff, Change, EffectChange, KeyChange, KeyPart, MethodChange, MethodPart,
     ResourceChange, ResourcePart, RoleChange, SelectorIssue, ServiceChange,
@@ -408,6 +410,16 @@ pub(crate) struct Rule {
 }
 
 impl Rule {
+    /// The remaining fields follow from these and its place in the list.
+    fn is_same(&self, other: &Rule) -> bool {
+        self.scope == other.scope
+            && same_texts(&self.keys, &other.keys)
+            && self.effect == other.effect
+            && same_text(&self.predicate, &other.predicate)
+            && self.may_error == other.may_error
+            && self.hidden == other.hidden
+    }
+
     pub(crate) fn selects(&self, key: &str) -> bool {
         for candidate in self.keys.iter() {
             if candidate == key {
@@ -441,6 +453,34 @@ impl Rule {
             None => Evidence::Unresolved,
         }
     }
+}
+
+pub(crate) fn same_rules(left: &[Rule], right: &[Rule]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < left.len() {
+        if !left[i].is_same(&right[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub(crate) fn same_boundaries(left: &[Boundary], right: &[Boundary]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < left.len() {
+        if left[i].key != right[i].key || !left[i].level.is_same(&right[i].level) {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// Separate impossibility from an unresolved check. This walk does not

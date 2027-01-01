@@ -142,9 +142,9 @@ theorem served_token {snapshot : context.Snapshot} {q : context.Query} {token : 
     token = snapshot.source.token := by
   have h : Fenced snapshot.source q.floor (.Ok token) := h
   unfold Fenced at h
-  cases rep : snapshot.source.replica with
-  | none => rw [rep] at h; exact core.result.Result.Ok.inj h
-  | some replica =>
+  cases rep : snapshot.source.standing with
+  | Current => rw [rep] at h; exact core.result.Result.Ok.inj h
+  | Replica =>
     rw [rep] at h
     obtain ⟨floor, _, h⟩ := h
     have reply : ∀ P, FenceReply snapshot.source P (.Ok token) → token = snapshot.source.token := by
@@ -219,7 +219,7 @@ theorem query_delivered {i s} (current : Current i s) (caller : server.Caller) (
   | Ok a =>
     obtain ⟨canon, subject⟩ : (∀ r ∈ a.rules.val, Canonical r.scope) ∧ a.subject = caller.subject_context := by
       obtain ⟨⟨_ | _, _⟩, resolved, same⟩ := law
-      · cases same; exact ⟨(resolution_usable current.2 inv resolved).scopes, rfl⟩
+      · obtain ⟨_, _, same⟩ := same; cases same; exact ⟨(resolution_usable current.2 inv resolved).scopes, rfl⟩
       · cases same
     obtain ⟨sendable, none⟩ := answer_sendable told.1 (fun k m => (SchemaRules.catalog_spoken current.1 k m).2) names canon
       ⟨supplied.service, tag_text current.2.tag, subject ▸ supplied.subject, supplied.token, supplied.proof, supplied.session⟩

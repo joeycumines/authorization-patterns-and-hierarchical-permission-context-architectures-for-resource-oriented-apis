@@ -329,20 +329,29 @@ theorem contexts_same (distinct : (catalog.keys.val.map (·.permission.key)).Nod
     (ta : Table setsA.val) (tb : Table setsB.val)
     (wa : setsA.val.length + pools.length * (catalog.keys.val.length * (a.val.length + 1)) + 2 < UScalarTy.Usize.size)
     (wb : setsB.val.length + pools.length * (catalog.keys.val.length * (b.val.length + 1)) + 2 < UScalarTy.Usize.size)
-    (runA : context.project_loop1 ⟨pools⟩ catalog a boundaries profile budget csA setsA = .ok x)
-    (runB : context.project_loop1 ⟨pools⟩ catalog b boundaries profile budget csB setsB = .ok y) :
-    ∃ moreA moreB, x.1.val = csA.val ++ moreA ∧ y.1.val = csB.val ++ moreB ∧ setsA.val <+: x.2.val ∧ setsB.val <+: y.2.val ∧
-      List.Forall₂ (Paired catalog boundaries a.val b.val x.2.val y.2.val) moreA moreB := by
-  let bodyOf (rules : Slice policy.Rule) := fun (s : core.slice.iter.Iter Pool × alloc.vec.Vec context.Context × alloc.vec.Vec context.KeySet) =>
-    context.project_loop1.body catalog rules boundaries profile budget s.1 s.2.1 s.2.2
-  have openA (rules pools cs sets) : context.project_loop1 ⟨pools⟩ catalog rules boundaries profile budget cs sets =
-      iterate (bodyOf rules) (pools.length + 1) (⟨pools⟩, cs, sets) := rfl
+    {basis : Str} {proofs : Slice server.cache.SharedProof} {now expires : freshness.Timestamp}
+    (fresh : ∀ a p, ¬ ContextReuse.Stands basis proofs.val now a p) (doneA doneB : alloc.vec.Vec Std.Usize)
+    (runA : context.project_loop1 ⟨pools⟩ catalog a boundaries basis proofs now expires profile budget csA setsA doneA = .ok x)
+    (runB : context.project_loop1 ⟨pools⟩ catalog b boundaries basis proofs now expires profile budget csB setsB doneB = .ok y) :
+    x.1 = expires ∧ y.1 = expires ∧
+    ∃ moreA moreB, x.2.1.val = csA.val ++ moreA ∧ y.2.1.val = csB.val ++ moreB ∧ setsA.val <+: x.2.2.1.val ∧ setsB.val <+: y.2.2.1.val ∧
+      List.Forall₂ (Paired catalog boundaries a.val b.val x.2.2.1.val y.2.2.1.val) moreA moreB := by
+  let bodyOf (rules : Slice policy.Rule) := fun (s : core.slice.iter.Iter Pool × freshness.Timestamp × alloc.vec.Vec context.Context ×
+      alloc.vec.Vec context.KeySet × alloc.vec.Vec Std.Usize) =>
+    context.project_loop1.body catalog rules boundaries basis proofs now profile budget s.1 s.2.1 s.2.2.1 s.2.2.2.1 s.2.2.2.2
+  have openA (rules pools cs sets done) : context.project_loop1 ⟨pools⟩ catalog rules boundaries basis proofs now expires profile budget cs sets done =
+      iterate (bodyOf rules) (pools.length + 1) (⟨pools⟩, expires, cs, sets, done) := rfl
   rw [openA] at runA runB
-  induction pools generalizing csA csB setsA setsB with
+  have missed (anchor : name.Name) : server.cache.find proofs basis anchor now = .ok none := by
+    obtain ⟨o, run, law⟩ := ContextReuse.stands_exact proofs basis anchor now
+    cases o with
+    | none => exact run
+    | some i => obtain ⟨p, _, st⟩ := law; exact absurd st (fresh _ p)
+  induction pools generalizing csA csB setsA setsB doneA doneB with
   | nil =>
     simp only [iterate, bodyOf, context.project_loop1.body, core.slice.iter.IteratorSliceIter.next_nil, bind_ok] at runA runB
     cases runA; cases runB
-    exact ⟨[], [], by simp, by simp, List.prefix_rfl, List.prefix_rfl, .nil⟩
+    exact ⟨rfl, rfl, [], [], by simp, by simp, List.prefix_rfl, List.prefix_rfl, .nil⟩
   | cons g rest ih =>
     obtain ⟨anchor, requested⟩ := g
     have ca := names _ List.mem_cons_self
@@ -353,29 +362,33 @@ theorem contexts_same (distinct : (catalog.keys.val.map (·.permission.key)).Nod
     obtain ⟨d, outB, goB, db, qb, tb', extB, sizeB, _⟩ := project_context_exact catalog b boundaries anchor requested profile
       budget setsB distinct ca ub.scopes tb ub.room (one_fits wb)
     rw [List.length_cons] at runA runB
-    have stepOf {rules : Slice policy.Rule} {cs : alloc.vec.Vec context.Context} {sets out : alloc.vec.Vec context.KeySet} {c z}
+    have stepOf {rules : Slice policy.Rule} {cs : alloc.vec.Vec context.Context} {sets out : alloc.vec.Vec context.KeySet} {done : alloc.vec.Vec Std.Usize} {c z}
         (go : context.project_context catalog rules boundaries anchor requested profile budget sets = .ok (c, out))
-        (run : iterate (bodyOf rules) (rest.length + 1 + 1) (⟨(anchor, requested) :: rest⟩, cs, sets) = .ok z) :
-        ∃ cs' : alloc.vec.Vec context.Context, cs'.val = cs.val ++ [c] ∧
-          iterate (bodyOf rules) (rest.length + 1) (⟨rest⟩, cs', out) = .ok z := by
-      have turn : bodyOf rules (⟨(anchor, requested) :: rest⟩, cs, sets) =
-          (do let cs' ← cs.push c; Result.ok (ControlFlow.cont (⟨rest⟩, cs', out))) := by
+        (run : iterate (bodyOf rules) (rest.length + 1 + 1) (⟨(anchor, requested) :: rest⟩, expires, cs, sets, done) = .ok z) :
+        ∃ (cs' : alloc.vec.Vec context.Context) (done' : alloc.vec.Vec Std.Usize), cs'.val = cs.val ++ [c] ∧
+          iterate (bodyOf rules) (rest.length + 1) (⟨rest⟩, expires, cs', out, done') = .ok z := by
+      have turn : bodyOf rules (⟨(anchor, requested) :: rest⟩, expires, cs, sets, done) =
+          (do let done' ← done.push cs.len; let cs' ← cs.push c; Result.ok (ControlFlow.cont (⟨rest⟩, expires, cs', out, done'))) := by
         simp only [bodyOf, context.project_loop1.body, core.slice.iter.IteratorSliceIter.next_cons, bind_ok,
-          alloc.vec.Vec.deref_eq, go]
+          alloc.vec.Vec.deref_eq, missed, go]
       rw [iterate, turn] at run
+      cases d : done.push cs.len with
+      | fail _ => rw [d] at run; cases run
+      | exhausted => rw [d] at run; cases run
+      | ok done' =>
       cases e : cs.push c with
       | ok cs' =>
-        simp only [e, bind_ok] at run
-        exact ⟨cs', alloc.vec.Vec.push_eq_ok_iff.mp e, run⟩
-      | fail _ => rw [e] at run; cases run
-      | exhausted => rw [e] at run; cases run
-    obtain ⟨csA', eA, runA⟩ := stepOf goA runA
-    obtain ⟨csB', eB, runB⟩ := stepOf goB runB
-    obtain ⟨moreA, moreB, xA, xB, preA, preB, all⟩ := ih (fun g m => names g (List.mem_cons_of_mem _ m)) csA' csB' outA outB
-      ta' tb' (rest_fits wa sizeA) (rest_fits wb sizeB) runB runA
-    have xA : x.1.val = csA.val ++ c :: moreA := by rw [xA, eA, List.append_assoc, List.singleton_append]
-    have xB : y.1.val = csB.val ++ d :: moreB := by rw [xB, eB, List.append_assoc, List.singleton_append]
-    refine ⟨c :: moreA, d :: moreB, xA, xB, extA.trans preA, extB.trans preB, .cons ⟨?_, ?_, ?_⟩ all⟩
+        simp only [d, e, bind_ok] at run
+        exact ⟨cs', done', alloc.vec.Vec.push_eq_ok_iff.mp e, run⟩
+      | fail _ => rw [d, bind_ok, e] at run; cases run
+      | exhausted => rw [d, bind_ok, e] at run; cases run
+    obtain ⟨csA', doneA', eA, runA⟩ := stepOf goA runA
+    obtain ⟨csB', doneB', eB, runB⟩ := stepOf goB runB
+    obtain ⟨lastA, lastB, moreA, moreB, xA, xB, preA, preB, all⟩ := ih (fun g m => names g (List.mem_cons_of_mem _ m)) csA' csB' outA outB
+      ta' tb' (rest_fits wa sizeA) (rest_fits wb sizeB) doneA' doneB' runB runA
+    have xA : x.2.1.val = csA.val ++ c :: moreA := by rw [xA, eA, List.append_assoc, List.singleton_append]
+    have xB : y.2.1.val = csB.val ++ d :: moreB := by rw [xB, eB, List.append_assoc, List.singleton_append]
+    refine ⟨lastA, lastB, c :: moreA, d :: moreB, xA, xB, extA.trans preA, extB.trans preB, .cons ⟨?_, ?_, ?_⟩ all⟩
     · rw [da.here, db.here]
     · rw [qa, qb]
     · rw [da.here]
@@ -392,13 +405,22 @@ def Alike (catalog : descriptor.Catalog) (boundaries : Slice policy.document.Bou
       List.Forall₂ (Paired catalog boundaries a b r.key_sets.val s.key_sets.val) r.contexts.val s.contexts.val
   | _, _ => False
 
+/-- The reply, without the places of the contexts that were computed for it. -/
+def Reply (x : Checked (context.Response × alloc.vec.Vec Std.Usize)) : Checked context.Response :=
+  match x with
+  | .Ok (r, _) => .Ok r
+  | .Err e => .Err e
+
+/-- No stored proof is used in either projection, so the two depend on nothing but the rules they are given. -/
 theorem project_same (distinct : (catalog.keys.val.map (·.permission.key)).Nodup) (q : context.Query)
     (snapshot : context.Snapshot) (etag subject : Str) (aliases : Slice alias.Alias) (mode : context.Projection)
     (anchors : ∀ n ∈ q.anchors.val, Canonical n) (targets : Targets (.Verified aliases))
-    (ua : Projectable catalog boundaries q.anchors.val.length a) (ub : Projectable catalog boundaries q.anchors.val.length b) {x y}
-    (runA : context.project catalog a q snapshot etag subject aliases mode boundaries = .ok x)
-    (runB : context.project catalog b q snapshot etag subject aliases mode boundaries = .ok y) :
-    Alike catalog boundaries a.val b.val x y := by
+    (ua : Projectable catalog boundaries q.anchors.val.length a) (ub : Projectable catalog boundaries q.anchors.val.length b)
+    {basis : Str} {proofs : Slice server.cache.SharedProof} {now : freshness.Timestamp}
+    (fresh : ∀ a p, ¬ ContextReuse.Stands basis proofs.val now a p) {x y}
+    (runA : context.project catalog a q snapshot etag subject aliases mode boundaries basis proofs now = .ok x)
+    (runB : context.project catalog b q snapshot etag subject aliases mode boundaries basis proofs now = .ok y) :
+    Alike catalog boundaries a.val b.val (Reply x) (Reply y) := by
   obtain ⟨admitted, rq, lq⟩ := validate_query_exact catalog q aliases anchors targets
   unfold context.project at runA runB
   obtain ⟨r, r0, runA⟩ := ShapeBound.bind_ok_iff.mp runA
@@ -433,23 +455,23 @@ theorem project_same (distinct : (catalog.keys.val.map (·.permission.key)).Nodu
               have : 1026 < UScalarTy.Usize.size := by decide
               omega)
         have tail (budget : Option Std.Usize) {x y}
-            (finish : Slice policy.Rule → Result (Checked context.Response))
+            (finish : Slice policy.Rule → Result (Checked (context.Response × alloc.vec.Vec Std.Usize)))
             (is_ : ∀ rules, finish rules = (do
               let cf2 ← core.result.Result.Insts.CoreOpsTry.branch pools
               match cf2 with
               | core.ops.control_flow.ControlFlow.Continue val2 =>
                 let s1 := alloc.vec.Vec.deref val2
                 let iter ← core.slice.Slice.iter s1
-                let (contexts, key_sets) ← context.project_loop1 iter catalog rules boundaries profile budget
-                  (alloc.vec.Vec.new context.Context) (alloc.vec.Vec.new context.KeySet)
+                let (last, contexts, key_sets, computed) ← context.project_loop1 iter catalog rules boundaries basis proofs now expires profile budget
+                  (alloc.vec.Vec.new context.Context) (alloc.vec.Vec.new context.KeySet) (alloc.vec.Vec.new Std.Usize)
                 let s2 ← alloc.string.String.clone etag
                 let s3 ← alloc.string.String.clone subject
-                Result.ok (core.result.Result.Ok (⟨⟨service, s2, s3, token, expires⟩, profile, key_sets, contexts,
-                  (⟨0, by decide⟩ : Std.Usize)⟩ : context.Response))
+                Result.ok (core.result.Result.Ok ((⟨⟨service, s2, s3, token, last⟩, profile, key_sets, contexts,
+                  (⟨0, by decide⟩ : Std.Usize)⟩ : context.Response), computed))
               | core.ops.control_flow.ControlFlow.Break residual =>
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual context.Response
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual (context.Response × alloc.vec.Vec Std.Usize)
                   (core.convert.FromSame context.ContextError) residual))
-            (runA : finish a = .ok x) (runB : finish b = .ok y) : Alike catalog boundaries a.val b.val x y := by
+            (runA : finish a = .ok x) (runB : finish b = .ok y) : Alike catalog boundaries a.val b.val (Reply x) (Reply y) := by
           rw [is_] at runA runB
           cases pools with
           | Err e =>
@@ -459,8 +481,8 @@ theorem project_same (distinct : (catalog.keys.val.map (·.permission.key)).Nodu
           | Ok pools =>
             obtain ⟨_, _, count, own, _⟩ := id lp
             simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok, core.slice.Slice.iter] at runA runB
-            obtain ⟨⟨csA, setsA⟩, goA, runA⟩ := ShapeBound.bind_ok_iff.mp runA
-            obtain ⟨⟨csB, setsB⟩, goB, runB⟩ := ShapeBound.bind_ok_iff.mp runB
+            obtain ⟨⟨lastA, csA, setsA, doneA⟩, goA, runA⟩ := ShapeBound.bind_ok_iff.mp runA
+            obtain ⟨⟨lastB, csB, setsB, doneB⟩, goB, runB⟩ := ShapeBound.bind_ok_iff.mp runB
             simp only [textClone, bind_ok] at runA runB
             cases runA; cases runB
             have fits {rules : Slice policy.Rule} (u : Projectable catalog boundaries q.anchors.val.length rules) :
@@ -469,8 +491,11 @@ theorem project_same (distinct : (catalog.keys.val.map (·.permission.key)).Nodu
               have := u.wide
               have := Nat.mul_le_mul_right (catalog.keys.val.length * (rules.val.length + 1)) count
               simp only [alloc.vec.Vec.new, List.length_nil]; omega
-            obtain ⟨moreA, moreB, eA, eB, _, _, all⟩ := contexts_same distinct ua ub profile budget pools.val
-              (fun g m => (own g m).1) _ _ _ _ .nil .nil (fits ua) (fits ub) goA goB
+            obtain ⟨endA, endB, moreA, moreB, eA, eB, _, _, all⟩ := contexts_same distinct ua ub profile budget pools.val
+              (fun g m => (own g m).1) _ _ _ _ .nil .nil (fits ua) (fits ub) fresh _ _ goA goB
+            have endA : lastA = expires := endA
+            have endB : lastB = expires := endB
+            subst endA; subst endB
             refine ⟨rfl, rfl, rfl, ?_⟩
             have eA : csA.val = moreA := eA
             have eB : csB.val = moreB := eB

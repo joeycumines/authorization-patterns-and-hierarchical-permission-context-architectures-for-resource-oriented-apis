@@ -110,12 +110,16 @@ import all AuthzProof.ContextCodecOrdering
 import all AuthzProof.ContextLaws
 import all AuthzProof.ContextProjectionAnchors
 import all AuthzProof.ContextProjectionGeometry
+import all AuthzProof.ContextReuse
 import all AuthzProof.ContextWireAnchor
 import all AuthzProof.ContextWireFields
 import all AuthzProof.ContextWireFraming
 import all AuthzProof.ContextWireLists
 import all AuthzProof.Cover
 import all AuthzProof.CreatingMethods
+import all AuthzProof.NamedPolicy
+import all AuthzProof.ProofBasis
+import all AuthzProof.SessionSpelling
 import all AuthzProof.WritersMatched
 import all AuthzProof.Decision
 import all AuthzProof.DeclaredVars

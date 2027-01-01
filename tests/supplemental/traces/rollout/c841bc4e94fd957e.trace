@@ -1,0 +1,44 @@
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) (Indexed ScopedClaims none)
+= (Ok #1)
+server::Server::register #1 (Handlers [] ["operation_creator_recheck"] ["widgets.v1.WidgetService/SearchWidgets"] [] ["widgets.v1.WidgetService/BatchUpdateWidgets"] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) (Restricted [(Limit Any Execute) (Limit (Exact "widgets.example/Widget") Update)])
+= #3
+&server::Server::pin #2 #3 "r1"
+= (Ok (Pin [] "r1"))
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #4)
+client::Client::new #4 "alice/s1" Single
+= (Ok #5)
+client::Client::with_etag #5 "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\""
+= (Ok #6)
+descriptor::Catalog::interpret @"archetypes.pb" "widgets.v1.WidgetService"
+= (Ok #7)
+client::Client::new #7 "alice/s1" Single
+= (Ok #8)
+client::Client::with_etag #8 "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\""
+= (Ok #9)
+client::Client::dispatch_root !6
+= (Ok (pair (Query "widgets.example" [(Name "" [])] GrantShaped none) #10))
+context::Query::encode_protobuf (Query "widgets.example" [(Name "" [])] GrantShaped none)
+= "\x0a\x0fwidgets.example\x12\x02\x0a\x00\x18\x01"
+context::Query::decode_protobuf "\x0a\x0fwidgets.example\x12\x02\x0a\x00\x18\x01"
+= (Ok (Query "widgets.example" [(Name "" [])] GrantShaped none))
+server::Pin::query_permission_contexts (server::Server::pin #2 #3 "r1") (Query "widgets.example" [(Name "" [])] GrantShaped none) (Snapshot (freshness::Source::current "v1:a:1:1") (Timestamp 100 0) (Timestamp 100 0))
+= (Ok (new #11 (QueryOutput (Response (Stamp "widgets.example" "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"" "alice/s1" "v1:a:1:1" (Timestamp 100 0)) GrantShaped [(KeySet 1 ["widgets.update"])] [(Context (Name "" []) [(Name "" [])] [(Group Root 1 Allow [])] false)] 0) [])))
+server::QueryOutput::into_parts #11
+= (pair (Response (Stamp "widgets.example" "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"" "alice/s1" "v1:a:1:1" (Timestamp 100 0)) GrantShaped [(KeySet 1 ["widgets.update"])] [(Context (Name "" []) [(Name "" [])] [(Group Root 1 Allow [])] false)] 0) [])
+context::Response::encode_protobuf (Response (Stamp "widgets.example" "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"" "alice/s1" "v1:a:1:1" (Timestamp 100 0)) GrantShaped [(KeySet 1 ["widgets.update"])] [(Context (Name "" []) [(Name "" [])] [(Group Root 1 Allow [])] false)] 0)
+= "\x0a\x0fwidgets.example\x12B\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"\x1a\x08alice/s1\"\x08v1:a:1:1*\x02\x08d0\x01:\x12\x08\x01\x12\x0ewidgets.updateB\x12\x0a\x02\x0a\x00\x12\x08\x0a\x02\x0a\x00\x10\x01\x18\x01\"\x02\x0a\x00"
+context::Response::decode_protobuf "\x0a\x0fwidgets.example\x12B\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"\x1a\x08alice/s1\"\x08v1:a:1:1*\x02\x08d0\x01:\x12\x08\x01\x12\x0ewidgets.updateB\x12\x0a\x02\x0a\x00\x12\x08\x0a\x02\x0a\x00\x10\x01\x18\x01\"\x02\x0a\x00"
+= (Ok (Response (Stamp "widgets.example" "\"b8f81030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"" "alice/s1" "v1:a:1:1" (Timestamp 100 0)) GrantShaped [(KeySet 1 ["widgets.update"])] [(Context (Name "" []) [(Name "" [])] [(Group Root 1 Allow [])] false)] 0))
+context::Response::decode_protobuf "\x0a\x0fwidgets.example\x12B\"b8f\x001030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"\x1a\x08alice/s1\"\x08v1:a:1:1*\x02\x08d0\x01:\x12\x08\x01\x12\x0ewidgets.updateB\x12\x0a\x02\x0a\x00\x12\x08\x0a\x02\x0a\x00\x10\x01\x18\x01\"\x02\x0a\x00"
+= (Ok (Response (Stamp "widgets.example" "\"b8f\x001030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"" "alice/s1" "v1:a:1:1" (Timestamp 100 0)) GrantShaped [(KeySet 1 ["widgets.update"])] [(Context (Name "" []) [(Name "" [])] [(Group Root 1 Allow [])] false)] 0))
+client::Client::finish !6 #10 (RawBytes Protobuf "\x0a\x0fwidgets.example\x12B\"b8f\x001030a71474ff18cb8afdf84488c44ff372d63d1d939ef807c0f057229831\"\x1a\x08alice/s1\"\x08v1:a:1:1*\x02\x08d0\x01:\x12\x08\x01\x12\x0ewidgets.updateB\x12\x0a\x02\x0a\x00\x12\x08\x0a\x02\x0a\x00\x10\x01\x18\x01\"\x02\x0a\x00") (Timestamp 50 0)
+= (Accepted RefreshDescriptors 0)
+client::Advice::offer (client::Client::at #6 (Timestamp 60 0)) (Call "widgets.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0a\x13companies/A/teams/B\x12!\x0a\x1b\x0a\x13companies/A/teams/B\x12\x01x\x1a\x01x\x12\x00\x18\x01\x18\x01") (Restricted [(Limit Any Execute) (Limit (Exact "widgets.example/Widget") Update)])
+= (Ok (Partial Allow [DenyCeiling]))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "widgets.v1.WidgetService/BatchUpdateWidgets" Protobuf "\x0a\x13companies/A/teams/B\x12!\x0a\x1b\x0a\x13companies/A/teams/B\x12\x01x\x1a\x01x\x12\x00\x18\x01\x18\x01")
+= (Err (new #12 (Status Aborted "None of the requests succeeded, refer to the widgets.v1.BatchUpdateWidgetsOperationMetadata.failed_requests for individual error details" "ABORTED" "widgets.example" "" "" [] [(pair 0 (Status PermissionDenied "Permission 'widgets.create' denied on resource 'companies/A' (or it might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.create" "companies/A" [] []))])))

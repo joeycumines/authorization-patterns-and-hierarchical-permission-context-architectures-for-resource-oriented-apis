@@ -287,7 +287,7 @@ fn settle(
         }
         peer.live.retain(|&ticket| ticket != open.ticket);
     }
-    if ignored || kind == "Rejected" {
+    if ignored || kind == "Rejected" || kind == "Unchanged" {
         assert_eq!(
             evidence(session, peer),
             before,
@@ -433,7 +433,13 @@ fn act(choices: &mut Choices<'_>, session: &mut Session, peer: &mut Peer, open: 
             let service = service(session, peer);
             let reply = response(choices, &service, open.maximum, &open.anchors);
             let now = val(now(choices));
+            let in_one = choices.rarely(3);
             let receipt = settle(session, peer, open, |session, [client, ticket]| {
+                if in_one {
+                    let reply = con("Typed", [val(&reply)]);
+                    let reply = session.call("client::Delivery::Clone::clone", [reply]);
+                    return session.call("client::Client::finish", [client, ticket, reply, now]);
+                }
                 let args = [client, ticket, val(&reply), now];
                 session.call("client::Client::receive", args)
             });
@@ -468,8 +474,14 @@ fn act(choices: &mut Choices<'_>, session: &mut Session, peer: &mut Peer, open: 
         }
         11 if !open.is_empty() => {
             let open = deliver(choices, peer, open);
-            settle(session, peer, open, |session, args| {
-                session.call("client::Client::receive_malformed", args)
+            let end = choices.pick(&["", "Malformed", "TransportError", "Cancelled"]);
+            let now = val(now(choices));
+            settle(session, peer, open, |session, [client, ticket]| {
+                if end.is_empty() {
+                    return session.call("client::Client::receive_malformed", [client, ticket]);
+                }
+                let args = [client, ticket, con(end, []), now];
+                session.call("client::Client::finish", args)
             });
         }
         12 => {

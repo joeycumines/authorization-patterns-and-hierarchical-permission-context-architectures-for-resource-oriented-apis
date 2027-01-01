@@ -152,9 +152,9 @@ theorem key_count {selected ks names}
     (h : Expansion.Ordered selected ks names) : names.length ≤ ks.length := by
   induction h <;> simp_all <;> omega
 
-theorem expanded_key_capacity {p g cred catalog origin r}
+theorem expanded_key_capacity {p sites g cred catalog origin r}
     (bounded : catalog.length ≤ 16777216)
-    (issued : Expansion.Expanded p g cred catalog origin r) :
+    (issued : Expansion.Expanded p sites g cred catalog origin r) :
     UniformAmortizedBound 24 r.keys.val.length :=
   frame_growth (by decide) (Nat.le_trans (key_count issued.2.1) bounded)
 

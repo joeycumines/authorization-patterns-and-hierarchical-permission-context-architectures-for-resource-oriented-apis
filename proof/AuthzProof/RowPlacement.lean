@@ -14,8 +14,12 @@ abbrev Tasks := Slice server.flow.Task
 def Reads (n : name.Name) (t : server.flow.Task) :=
   ∃ d, t.work = .Read d ∧ d.target.path = n.path
 
+/-- A task that can still take more needs reads the row. Those before `open` have finished. -/
 def AtRow (p : Pending) (n : name.Name) (i : Nat) :=
-  ∃ t, p.tasks.val[i]? = some t ∧ Reads n t
+  p.«open».val ≤ i ∧ ∃ t, p.tasks.val[i]? = some t ∧ Reads n t
+
+/-- The tasks that can take more needs are among those there are. -/
+def Opened (p : Pending) := p.«open».val ≤ p.tasks.val.length
 
 def ReadDenial (p : Pending) (diagnostic : server.Status) :=
   match p.batch_denial with
@@ -33,7 +37,7 @@ def Placement (p : Pending) (n : name.Name) (diagnostic : server.Status)
       ts.val = p.tasks.val ++ [NewRead p n diagnostic] ∧ out.2 = {p with tasks := ts}))
 
 theorem AtRow.lt {p n i} (h : AtRow p n i) : i < p.tasks.val.length := by
-  obtain ⟨_,seen,_⟩ := h
+  obtain ⟨_,_,seen,_⟩ := h
   exact (List.getElem?_eq_some_iff.mp seen).1
 
 theorem Placement.unique {p n diagnostic left right}
@@ -57,9 +61,13 @@ theorem Placement.unique {p n diagnostic left right}
   · exact (Nat.ne_of_lt found.lt last).elim
   rw [x,y,Slice.val_inj (added.trans extended.symm)]
 
+theorem Placement.grows {p n denial out} (h : Placement p n denial out) : p.tasks.val.length ≤ out.2.tasks.val.length := by
+  rcases h.2 with ⟨_,same⟩ | ⟨_,ts,eq,same⟩ <;> simp [same]
+  simp [eq]
+
 theorem Placement.read {p n denial out} (h : Placement p n denial out) :
     ∃ t d, out.2.tasks.val[out.1.val]? = some t ∧ t.work = .Read d ∧ d.target.path = n.path := by
-  rcases h.2 with ⟨⟨t,seen,d,work,eq⟩,same⟩ | ⟨last,ts,eq,same⟩
+  rcases h.2 with ⟨⟨_,t,seen,d,work,eq⟩,same⟩ | ⟨last,ts,eq,same⟩
   · exact ⟨t,d,by rw [same];exact seen,work,eq⟩
   refine ⟨NewRead p n denial,PointCheck.Empty n,?_,rfl,rfl⟩
   simp only [same,last,eq,List.getElem?_append_right (Nat.le_refl _),Nat.sub_self]
@@ -71,16 +79,16 @@ theorem reads_row (t : server.flow.Task) (n : name.Name) : Grants.Tests (server.
     | exact ⟨_, nameEquality _ _, by simp⟩
     | exact ⟨false, rfl, by simp⟩
 
-/-- The first task that reads the row, or one past the last when none does. -/
-def FirstReading (ts : List server.flow.Task) (n : name.Name) (i : Nat) : Prop :=
-  (∀ j < i, ∀ t, ts[j]? = some t → ¬ Reads n t) ∧ ((∃ t, ts[i]? = some t ∧ Reads n t) ∨ i = ts.length)
+/-- The first task from `o` on that reads the row, or one past the last when none does. -/
+def FirstReading (ts : List server.flow.Task) (o : Nat) (n : name.Name) (i : Nat) : Prop :=
+  (∀ j < i, o ≤ j → ∀ t, ts[j]? = some t → ¬ Reads n t) ∧ ((o ≤ i ∧ ∃ t, ts[i]? = some t ∧ Reads n t) ∨ i = max o ts.length)
 
-theorem FirstReading.unique {ts n i j} (a : FirstReading ts n i) (b : FirstReading ts n j) : i = j := by
-  have ordered {i j} (a : FirstReading ts n i) (b : FirstReading ts n j) : j ≤ i := by
-    rcases a.2 with ⟨t, seen, hit⟩ | rfl
-    · exact Nat.le_of_not_gt fun lt => b.1 _ lt t seen hit
-    rcases b.2 with ⟨t, seen, _⟩ | rfl
-    · exact Nat.le_of_lt (List.getElem?_eq_some_iff.mp seen).1
+theorem FirstReading.unique {ts o n i j} (a : FirstReading ts o n i) (b : FirstReading ts o n j) : i = j := by
+  have ordered {i j} (a : FirstReading ts o n i) (b : FirstReading ts o n j) : j ≤ i := by
+    rcases a.2 with ⟨le, t, seen, hit⟩ | rfl
+    · exact Nat.le_of_not_gt fun lt => b.1 _ lt le t seen hit
+    rcases b.2 with ⟨_, t, seen, _⟩ | rfl
+    · exact Nat.le_trans (Nat.le_of_lt (List.getElem?_eq_some_iff.mp seen).1) (Nat.le_max_right _ _)
     · exact Nat.le_refl _
   exact Nat.le_antisymm (ordered b a) (ordered a b)
 
@@ -94,50 +102,50 @@ private theorem reading_step (ts : Slice server.flow.Task) (n : name.Name) (i ne
     advance_known i next inc, ← means]
   cases b <;> simp
 
-theorem first_reading (ts : Slice server.flow.Task) (n : name.Name) :
-    Gives Eq (server.flow.first_reading ts n) (fun i => FirstReading ts.val n i.val) := by
-  have scan : ∀ (fuel : Nat) (i : Std.Usize), i.val ≤ ts.val.length →
-      (∀ j < i.val, ∀ t, ts.val[j]? = some t → ¬ Reads n t) → ts.val.length - i.val < fuel →
+theorem first_reading (ts : Slice server.flow.Task) (o : Std.Usize) (n : name.Name) :
+    Gives Eq (server.flow.first_reading ts o n) (fun i => FirstReading ts.val o.val n i.val) := by
+  have scan : ∀ (fuel : Nat) (i : Std.Usize), o.val ≤ i.val → i.val ≤ max o.val ts.val.length →
+      (∀ j < i.val, o.val ≤ j → ∀ t, ts.val[j]? = some t → ¬ Reads n t) → ts.val.length - i.val < fuel →
       ∃ index, iterate (server.flow.first_reading_loop.body ts n) fuel i = .ok index ∧
-        FirstReading ts.val n index.val := by
+        FirstReading ts.val o.val n index.val := by
     intro fuel
     induction fuel with
     | zero => intros; omega
     | succ fuel ih =>
-      intro i le earlier budget
+      intro i from_ le earlier budget
       by_cases more : i.val < ts.val.length
       · let next : Std.Usize := ⟨i.val+1,Nat.lt_of_le_of_lt more ts.bound⟩
         rcases reading_step ts n i next more rfl with ⟨hit,done⟩ | ⟨miss,go⟩
-        · exact ⟨i,iterate_done done,earlier,.inl ⟨_,List.getElem?_eq_getElem more,hit⟩⟩
+        · exact ⟨i,iterate_done done,earlier,.inl ⟨from_,_,List.getElem?_eq_getElem more,hit⟩⟩
         rw [iterate_step go]
-        refine ih next more (fun j lt t seen => ?_) (by dsimp [next];omega)
+        refine ih next (Nat.le_succ_of_le from_) (Nat.le_trans more (Nat.le_max_right _ _)) (fun j lt past t seen => ?_) (by dsimp [next];omega)
         change j < i.val + 1 at lt
         rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ lt) with before | rfl
-        · exact earlier j before t seen
+        · exact earlier j before past t seen
         · cases Option.some.inj ((List.getElem?_eq_getElem more).symm.trans seen); exact miss
       have stop : ¬ i < Slice.len ts := by change ¬ i.val < (Slice.len ts).val; simpa using more
       exact ⟨i,iterate_done (by simp only [server.flow.first_reading_loop.body, stop, ite_false]),earlier,
-        .inr (Nat.le_antisymm le (Nat.le_of_not_gt more))⟩
-  let z : Std.Usize := ⟨0,by decide⟩
-  exact of_total (scan (LoopBound.steps z) z (Nat.zero_le _) (fun _ lt => (Nat.not_lt_zero _ lt).elim)
-    (by simp [LoopBound.steps,z,ts.bound])) (fun _ _ a b => UScalar.val_inj (a.unique b))
+        .inr (by omega)⟩
+  exact of_total (scan (LoopBound.steps o) o (Nat.le_refl _) (Nat.le_max_left _ _) (fun _ lt le => (Nat.not_lt_of_ge le lt).elim)
+    (by have := ts.bound;have := o.bound;simp only [LoopBound.steps];omega)) (fun _ _ a b => UScalar.val_inj (a.unique b))
 
 theorem row_index (p : Pending) (n : name.Name) (denial : server.Status)
-    (space : p.tasks.val.length + 1 < UScalarTy.Usize.size) :
+    (space : p.tasks.val.length + 1 < UScalarTy.Usize.size) (opened : Opened p) :
     Gives Eq (Pending.row_index p n denial) (Placement p n denial) := by
-  obtain ⟨i, _, run, rfl, spec⟩ := first_reading p.tasks n
+  obtain ⟨i, _, run, rfl, spec⟩ := first_reading p.tasks p.«open» n
   have first := (spec i).mpr rfl
-  have earlier : ∀ j < i.val, ¬ AtRow p n j := fun j lt ⟨t, seen, hit⟩ => first.1 j lt t seen hit
+  have earlier : ∀ j < i.val, ¬ AtRow p n j := fun j lt ⟨past, t, seen, hit⟩ => first.1 j lt past t seen hit
+  unfold Opened at opened
   unfold Pending.row_index
   simp only [alloc.vec.Vec.deref_eq, run, bind_ok]
   by_cases more : i.val < p.tasks.val.length
   · have test : i < alloc.vec.Vec.len p.tasks := ShapeBound.below.mpr more
-    have hit : AtRow p n i.val := first.2.resolve_right (Nat.ne_of_lt more)
+    have hit : AtRow p n i.val := first.2.resolve_right (by omega)
     simp only [test, ite_true]
     exact of_total ⟨(i, p), rfl, earlier, .inl ⟨hit, rfl⟩⟩ (fun _ _ => Placement.unique)
   have stop : ¬ i < alloc.vec.Vec.len p.tasks := mt ShapeBound.below.mp more
-  have last : i.val = p.tasks.val.length := first.2.resolve_left fun ⟨_, seen, _⟩ =>
-    more (List.getElem?_eq_some_iff.mp seen).1
+  have last : i.val = p.tasks.val.length := (first.2.resolve_left fun ⟨_, _, seen, _⟩ =>
+    more (List.getElem?_eq_some_iff.mp seen).1).trans (Nat.max_eq_right opened)
   let task := NewRead p n denial
   let ts : Tasks := ⟨p.tasks.val ++ [task],by simpa using space⟩
   have push : alloc.vec.Vec.push p.tasks task = .ok ts := alloc.vec.Vec.push_eq_ok_iff.mpr rfl

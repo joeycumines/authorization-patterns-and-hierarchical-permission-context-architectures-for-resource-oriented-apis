@@ -1,0 +1,26 @@
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #0)
+server::Server::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] [])
+= (Ok #1)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #2)
+server::Caller::with_grants (server::Caller::new (CallerIdentity "alice" "alice/s1")) (Replace [])
+= #3
+&server::Server::pin #1 #3 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::cache_keys (server::Server::pin #1 #3 "r1") (Query "wire.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current_at "v1:a:1:1" (Revision "a" 1 1)) (Timestamp 200 0) (Timestamp 300 0)) [] ""
+= []
+server::Pin::query_with_aliases (server::Server::pin #1 #3 "r1") (Query "wire.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current_at "v1:a:1:1" (Revision "a" 1 1)) (Timestamp 200 0) (Timestamp 300 0)) []
+= (Ok (new #4 (QueryOutput (Response (Stamp "wire.example" "\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"" "alice/s1" "v1:a:1:1" (Timestamp 200 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])))
+server::Pin::query_permission_contexts (server::Server::pin #1 #3 "r1") (Query "wire.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current_at "v1:a:1:1" (Revision "a" 1 1)) (Timestamp 200 0) (Timestamp 300 0))
+= (Ok (new #5 (QueryOutput (Response (Stamp "wire.example" "\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"" "alice/s1" "v1:a:1:1" (Timestamp 200 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])))
+server::Server::query_permission_contexts #1 #3 (Query "wire.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current_at "v1:a:1:1" (Revision "a" 1 1)) (Timestamp 200 0) (Timestamp 300 0))
+= (Ok (new #6 (QueryOutput (Response (Stamp "wire.example" "\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"" "alice/s1" "v1:a:1:1" (Timestamp 200 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])))
+context::Snapshot::expires (Snapshot (freshness::Source::current_at "v1:a:1:1" (Revision "a" 1 1)) (Timestamp 200 0) (Timestamp 300 0))
+= (Timestamp 200 0)
+server::Pin::query_with_proofs (server::Server::pin #1 #3 "r1") (Query "wire.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current_at "v1:a:1:1" (Revision "a" 1 1)) (Timestamp 200 0) (Timestamp 300 0)) [] (Reuse "" [] (Timestamp 50 0))
+= (Ok (new #7 (QueryOutput (Response (Stamp "wire.example" "\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"" "alice/s1" "v1:a:1:1" (Timestamp 200 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])))
+server::QueryOutput::shared_proofs #7
+= []
+server::QueryOutput::into_parts #7
+= (pair (Response (Stamp "wire.example" "\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"" "alice/s1" "v1:a:1:1" (Timestamp 200 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])

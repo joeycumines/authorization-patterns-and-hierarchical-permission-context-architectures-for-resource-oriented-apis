@@ -35,10 +35,10 @@ theorem strict {a b : name.Name} (ha : Canonical a) (hb : Canonical b) :
     rw [eq];rfl
   cases p <;> cases e <;> simp [Tests,policy.expand.strict_descendant,run,ne,← iff,Ne,← same]
 
-theorem allowed (p : Policy) (g : policy.Grant) (k : descriptor.Key) :
-    ∃ answer, policy.expand.Policy.permitted p g k .Unrestricted = .ok answer ∧
-      (answer = .Ok true ↔ Kept p g .Unrestricted k ∧ ¬ Conflict p g .Unrestricted k) := by
-  rcases Expansion.attenuation reach p g k .Unrestricted with ⟨conflict,run⟩ | ⟨lost,run⟩ | ⟨yes,no,run⟩
+theorem allowed (sites : Slice policy.ScopedCeiling) (g : policy.Grant) (k : descriptor.Key) :
+    ∃ answer, policy.expand.permitted g k .Unrestricted sites = .ok answer ∧
+      (answer = .Ok true ↔ Kept sites.val g .Unrestricted k ∧ ¬ Conflict sites.val g .Unrestricted k) := by
+  rcases Expansion.attenuation reach sites g k .Unrestricted with ⟨conflict,run⟩ | ⟨lost,run⟩ | ⟨yes,no,run⟩
   · exact ⟨_,run,by simp [conflict]⟩
   · exact ⟨_,run,by simp [lost]⟩
   exact ⟨_,run,by simp [yes,no]⟩
@@ -46,7 +46,7 @@ theorem allowed (p : Policy) (g : policy.Grant) (k : descriptor.Key) :
 theorem attests (p : Policy) (a : Assignment) (ha : Canonical a.grant.scope)
     (k : descriptor.Key) {n} (hn : Canonical n) {xs} (known : Known xs) :
     Tests (policy.expand.Policy.proves_read p a k n xs) (Attests p (· ∈ xs.val) n k a) := by
-  obtain ⟨ans,run,pass⟩ := allowed p a.grant k
+  obtain ⟨ans,run,pass⟩ := allowed p.ceilings a.grant k
   have tail : Tests (match a.recipient with
     | .Subject _ => Result.ok true
     | .Group _ => do
@@ -69,7 +69,7 @@ theorem attests (p : Policy) (a : Assignment) (ha : Canonical a.grant.scope)
   | none =>
     cases fallible : a.grant.may_error
     case true => exact ⟨false,by simp [hidden,core.option.Option.is_some],by simp⟩
-    simp only [Bool.eq_false_iff.mpr hidden,core.option.Option.is_some,run,bind_ok,
+    simp only [Bool.eq_false_iff.mpr hidden,core.option.Option.is_some,alloc.vec.Vec.deref_eq,run,bind_ok,
       Bool.false_eq_true,ite_false,true_and,← and_assoc]
     rw [← pass]
     rcases ans with (_ | _) | _

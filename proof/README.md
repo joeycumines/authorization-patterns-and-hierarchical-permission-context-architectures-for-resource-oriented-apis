@@ -142,10 +142,12 @@ names omit the leading `AuthzProof`. File names are in `AuthzProof/`.
 | `Server::authorize`: a guarded write | §4.5 | `GuardsEnforced.guarded_write`: every writable field a request writes has its guard checked on each target, and on the parent of an upsert; a guard the caller does not hold refuses the call, or its own request in a partial batch. `SchemaRules.catalog_watched` says which methods have a writer | `GuardsEnforced` | `WellKnownCheck` |
 | `Pin::check`, `PointRead::finish` | §3.2, §3.3 | `FromDescriptors.point_exact`, `PointFinish.exact_answer` | `FromDescriptors`, `PointFinish` | `PolicyPartsCheck` |
 | `Server::authorize`, and a server over any sequence of calls | §3.2, §4.3 | `Authorization.service_exact` | `Authorization` | `WalkthroughCheck` |
-| expanded grants against the rule they stand for | Proposition 3.1 | `Resolver.expanded_decision` | `Resolver` | `PolicyPartsCheck` |
+| expanded grants against the rule they stand for | Proposition 3.1 | `Resolver.expanded_decision` | `Resolver` | `PolicyPartsCheck`, `SessionCheck` |
 | `query_permission_contexts` | §3.6, §3.7 | `ProjectionServer.query_permission_contexts_exact` | `ProjectionServer` | `ProjectionCheck`, `RefusalsCheck` |
 | `query_permission_contexts`, before and after a private grant changes | §3.6 | `PrivateChange.stored_unseen`: take two servers that differ only in stored grants, and a caller who supplies none. At every anchor strictly above the privacy boundary of each permission the differing grants carry, both give the same claims in the same order, the same holes, keys and requested anchors, and the same word on omitted descendants; and one refuses only when the other gives the same refusal. `PrivateChange.private_unseen` says it of the answers to a caller who also supplies grants, when neither answer notifies the operator. `PrivateUnseen.budget_disclosable` says that a budget counts no private rule | `PrivateChange`, `PrivateUnseen` | `ProjectionCheck` |
-| `Pin::restamp`, `QueryOutput::shared_proof` | §3.8 | `ProjectionCache.restamp_exact`, `ProjectionCache.shared_proof_exact` | `ProjectionCache` | `ReuseCheck` |
+| `Pin::query_with_proofs`, `QueryOutput::shared_proofs` | §3.8 | `ProjectionCache.shared_exact`: whatever proofs of earlier replies a query is handed, it is refused exactly when a fresh projection is and with the same refusal, or its answer says at each anchor what a fresh projection says, until the earliest deadline of the snapshot and of each proof it uses. `ProjectionCache.lent_speaks` says that each proof a reply lends holds for every later query that rests on the same inputs. See [what the theorems assume](#what-the-theorems-assume) | `ProjectionCache`, `ContextReuse`, `ProofBasis` | `ReuseCheck` |
+| `Pin::cache_keys`, `SharedProof::key` | §3.8 | `ProjectionCache.cache_keys_exact`, `ProjectionCache.keys_apart`: two lent proofs share a key only when they rest on the same inputs and the same anchor. `ProofBasis.key_tells` shows that the key's text tells two sets of inputs apart, and two sessions if their digests differ. `SessionSpelling.session_tells` shows that what is digested tells two sessions apart | `ProjectionCache`, `ProofBasis`, `SessionSpelling` | `ReuseCheck` |
+| `Evidence::Policy`: the outcome of a policy that the handler decides | §4.3 | `NamedPolicy.denial_exact`: the refusal names a permission only when it is a denial of that permission by this service. Any other status given as the reason is a server fault | `NamedPolicy` | `ServerFlowCheck`, `HandlerPolicyCheck` |
 | `Query` and `Response` codecs | §4.1 | `ContextWire.response_decode_exact`, `ContextJson.response_json_exact`, `ContextJson.encodings_agree` | `ContextWireMessages`, `ContextJsonMessages`, `ContextJsonTrip` | `ContextWireCheck`, `ReplyCheck` |
 | `Client` over any sequence of replies | §4.4 | `ClientDecoded.wire_history`, `ClientHistory.no_resurrection` | `ClientDecoded`, `ClientHistory` | `ClientHistoryCheck`, `RejectedReplyCheck` |
 | `Advice::offer`, `offer_with_aliases` | §4.4 | `AdviceAgreed.offer_agrees`, `AdviceAgreed.hinted_agrees` | `AdviceAgreed` | `OfferCheck`, `RefusalsCheck` |
@@ -223,6 +225,13 @@ of all three targets.
   that led where the caller may not see counts as not there. That a call through such a name reads the same as one
   through an unknown name is proved by `hidden_call` where the caller may not learn that the name is unknown. Where the
   caller may learn it, and for batches, it is tested (`tests/supplemental/hidden.rs`), not proved.
+- `stored_unseen` is about a caller who supplies neither grants nor scoped ceilings. A scoped ceiling must not lie
+  below a private permit (§3.3), so a session that brings one there is refused, and learns that the permit is there.
+- No theorem covers these operations yet: `Pin::resolve_batch`, `Pin::check_served_read`,
+  `Pin::may_report_missing`, `Pin::named_call`, `Catalog::manifest`, `Catalog::diagnose`, and the endings of a
+  `Delivery` other than a reply. `HandlerPolicyCheck`, `SessionCheck`, `ManifestCheck` and `ClientHistoryCheck`
+  reduce closed calls of all but `diagnose`, and the tests and the fuzzing cover each. The laws of
+  `Pin::authorize_with_aliases` hold for a call that is given its aliases at the start.
 - `private_unseen` needs answers without an operator notice because of one case. A
   private forbid can take a name from a caller. A grant the caller supplies at that
   name is then hidden, and if no boundary covers it, its permission is withheld above
@@ -247,9 +256,12 @@ The host's part:
 
 - `Vouched`: a snapshot token shown to one subject context names one publication
   and one caller.
-- `Borrowed`: a proof shared between sessions came from an answer of this library,
-  and the host keeps the promise of `Dependencies`: equal values mean equal rules,
-  declarations and boundaries.
+- `Borrowed`: a proof that a query is handed came from a reply of a server that shares the
+  cache, and those servers have one history (`OneHistory`): where two of them report the same
+  descriptor tag and the same publication, they hold the same policy, declarations and boundaries.
+  Two of their callers whose sessions add different ceilings or grants to the policy do not have
+  the same SHA-256 digest of them (`Unmistaken`), since a cache key holds only that digest.
+  A snapshot's revision is one that `Revision::new` accepts.
 - `Hears`: a client is given the service's own descriptors, and only bytes the
   service wrote or bytes that do not decode. No ticket is answered twice.
 - `Question`: the aliases the host verified are valid for the catalog, and the
@@ -261,13 +273,15 @@ times are in range (`PolicyInput`, `CallerData`, `Asks`, `Targets`).
 What memory already limits: the catalog (`Resident`), a caller's rules
 (`CoResident`), a request's checks (`PlanResident`, `Question`) and the claims a
 client holds (`InMemory`) have addresses. The entries of an answer, one for each
-key, rule and anchor, can be counted in 64 bits (`Presentable`). A route template
+key, rule and anchor, can be counted in 64 bits (`Presentable`). The parts of a cache
+key are live together, so their text has an address too. A route template
 is shorter than 4 GiB, and a client meets at most 2^38 events.
 
 The table of key sets in an answer is numbered in a 32-bit field. The theorems do
 not ask the host to keep it small: `Table` gives the numbers at every size, and
 `written_sets` shows that an answer that fits a message is far too short for them
-to repeat.
+to repeat. Only the laws of shared proofs need fewer than 2^31 sets in the answer that a
+proof comes from. A longer table alone would take 64 GB of memory.
 
 ## Trust, assumptions and host duties
 

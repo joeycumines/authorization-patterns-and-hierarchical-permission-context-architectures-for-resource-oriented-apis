@@ -8,6 +8,7 @@ use crate::descriptor::{
     Batch, Binding, Catalog, Method, Permission, Requirement, Standard, Target,
 };
 use crate::descriptor::{Write, Writer, repeated_container};
+use crate::domain::same_patterns;
 use crate::guards::{BatchMask, Selection};
 use crate::{Atom, Name, Pattern};
 use alloc::string::String;
@@ -44,6 +45,15 @@ impl<'a> Call<'a> {
         }
     }
 
+    /// Copy the request.
+    pub fn to_encoded(&self) -> EncodedCall {
+        EncodedCall {
+            rpc: String::from(self.rpc),
+            encoding: self.encoding,
+            body: self.body.to_vec(),
+        }
+    }
+
     /// Borrow raw ProtoJSON bytes, including possibly invalid UTF-8.
     pub fn proto_json(rpc: &'a str, body: &'a [u8]) -> Self {
         Self {
@@ -55,6 +65,7 @@ impl<'a> Call<'a> {
 }
 
 /// An encoded message held across a transport or task boundary.
+#[derive(Clone)]
 pub struct EncodedCall {
     pub rpc: String,
     pub encoding: Encoding,
@@ -1757,16 +1768,58 @@ fn flag(message: &Message, name: &[u8]) -> bool {
     false
 }
 
+pub(crate) fn decode(
+    catalog: &Catalog,
+    method: &Method,
+    call: Call<'_>,
+) -> Result<Message, DecodeError> {
+    match call.encoding {
+        Encoding::Protobuf => binary::decode(&catalog.schema, method, call.body),
+        Encoding::ProtoJson => json::decode(&catalog.schema, method, call.body),
+    }
+}
+
+/// The values of the string field at a path that the request's type has, or
+/// nothing if one is not text. A message that leaves out a field that is
+/// `always_set` has an empty text there.
+pub(crate) fn texts(message: &Message, path: &String, always_set: bool) -> Option<Vec<String>> {
+    let segments = split_segments(path);
+    let name = segments[segments.len() - 1].as_bytes();
+    let mut found = Vec::new();
+    for &row in item_rows_for_path(message, 0, &segments).iter() {
+        if !push_texts(message.rows[row].field(name), always_set, &mut found) {
+            return None;
+        }
+    }
+    Some(found)
+}
+
+fn push_texts(field: Option<&Field>, always_set: bool, found: &mut Vec<String>) -> bool {
+    let Some(field) = field else {
+        if always_set {
+            found.push(String::new());
+        }
+        return true;
+    };
+    for value in field.values.iter() {
+        let Value::Bytes(bytes) = value else {
+            return false;
+        };
+        let Some(text) = parse_text_opt(bytes) else {
+            return false;
+        };
+        found.push(text);
+    }
+    true
+}
+
 pub(crate) fn bind_with_aliases(
     catalog: &Catalog,
     method: &Method,
     call: Call<'_>,
     aliases: Aliases<'_>,
 ) -> Result<Plan, DecodeError> {
-    let message = match call.encoding {
-        Encoding::Protobuf => binary::decode(&catalog.schema, method, call.body)?,
-        Encoding::ProtoJson => json::decode(&catalog.schema, method, call.body)?,
-    };
+    let message = decode(catalog, method, call)?;
     let mut plan = bind_message_with_aliases(method, &message, aliases);
     let Some(address) = &method.address else {
         return Ok(plan);
@@ -1955,6 +2008,24 @@ impl Address {
     fn is_unbound(&self) -> bool {
         matches!(self, Address::Unbound)
     }
+
+    fn is_same(&self, other: &Address) -> bool {
+        match (self, other) {
+            (Address::Unbound, Address::Unbound) | (Address::Unknown, Address::Unknown) => true,
+            (Address::Concrete(left), Address::Concrete(right)) => *left == *right,
+            (Address::Wildcard(left), Address::Wildcard(right)) => left.is_same(right),
+            (Address::Missing(left), Address::Missing(right)) => same_patterns(left, right),
+            _ => false,
+        }
+    }
+}
+
+fn same_address(left: &Option<Address>, right: &Option<Address>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => left.is_same(right),
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 /// An active requirement or guard. Its binding keeps the original request
@@ -1978,6 +2049,14 @@ pub struct Check {
 }
 
 impl Check {
+    /// Whether the name of one check was looked up with one outcome.
+    fn same_lookup(&self, other: &Check) -> bool {
+        self.indirect == other.indirect
+            && self.missing == other.missing
+            && self.address.is_same(&other.address)
+            && same_address(&self.hidden, &other.hidden)
+    }
+
     /// Where the check would apply if the supplied name led nowhere. What a
     /// refusal says can depend on this address, but not on a hidden one.
     pub(crate) fn absent(&self) -> &Address {
@@ -2096,7 +2175,35 @@ pub struct Plan {
     pub(crate) invalid: bool,
 }
 
+fn same_lookups(left: &[Check], right: &[Check]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < left.len() {
+        if !left[i].same_lookup(&right[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 impl Plan {
+    /// Whether two bindings of one request found the names of its operation
+    /// in the same places.
+    pub(crate) fn same_operation(&self, other: &Plan) -> bool {
+        let same_parent = match (&self.parent, &other.parent) {
+            (Some(left), Some(right)) => left.same_lookup(right),
+            (None, None) => true,
+            _ => false,
+        };
+        same_parent
+            && self.hidden == other.hidden
+            && same_address(&self.target, &other.target)
+            && same_lookups(&self.operation, &other.operation)
+    }
+
     pub fn checks(&self) -> &[Check] {
         &self.operation
     }

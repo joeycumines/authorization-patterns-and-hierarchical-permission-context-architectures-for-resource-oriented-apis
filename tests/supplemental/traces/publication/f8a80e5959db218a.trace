@@ -1,0 +1,44 @@
+descriptor::Catalog::interpret @"delegation.pb" "shop.v1.Shop"
+= (Ok #0)
+server::Server::new #0 (Policy [(Role "viewer" [(Selector (Exact "shop.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "shop.example/Widget") (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "shop.example/Widget") (Class Read))])))] [] [] [] [] [])
+= (Ok #1)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+server::Server::replace_policy !1 (Policy [(Role "viewer" [(Selector (Exact "shop.example/Widget") (Class Read))]) (Role "editor" [(Selector (Exact "shop.example/Widget") (Class Read))])] [(Assignment (Subject "bob") (policy::Grant::permit (Name "companies/A/widgets/B" ["companies" "A" "widgets" "B"]) (Selectors [(Selector Any (Class Read))])))] [(Membership "team" "alice")] [] [] [] [])
+= (Ok 1)
+&server::Server::pin #1 #2 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::cache_keys (server::Server::pin #1 #2 "r1") (Query "shop.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current_at "v1:a:1:2" (Revision "a" 1 2)) (Timestamp 200 0) (Timestamp 300 0)) [(Missing (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]))] "(server::Caller::new (CallerIdentity \"alice\" \"alice\"))"
+= ["proof/2:1:12:shop.example66:\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\"8:v1:a:1:25:alice66:\"d61f5d6544b98224707406cad371b977897ff77e2683edc6535f220f19ed3877\"54:(server::Caller::new (CallerIdentity \"alice\" \"alice\"))g0:"]
+server::Pin::query_with_aliases (server::Server::pin #1 #2 "r1") (Query "shop.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current_at "v1:a:1:2" (Revision "a" 1 2)) (Timestamp 200 0) (Timestamp 300 0)) [(Missing (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]))]
+= (Ok (new #4 (QueryOutput (Response (Stamp "shop.example" "\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\"" "alice/s1" "v1:a:1:2" (Timestamp 200 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])))
+context::Snapshot::expires (Snapshot (freshness::Source::current_at "v1:a:1:2" (Revision "a" 1 2)) (Timestamp 200 0) (Timestamp 300 0))
+= (Timestamp 200 0)
+server::Pin::query_with_proofs (server::Server::pin #1 #2 "r1") (Query "shop.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current_at "v1:a:1:2" (Revision "a" 1 2)) (Timestamp 200 0) (Timestamp 300 0)) [(Missing (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]))] (Reuse "(server::Caller::new (CallerIdentity \"alice\" \"alice\"))" [] (Timestamp 50 0))
+= (Ok (new #5 (QueryOutput (Response (Stamp "shop.example" "\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\"" "alice/s1" "v1:a:1:2" (Timestamp 200 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])))
+server::QueryOutput::shared_proofs #5
+= [(new #6 (SharedProof "proof/2:1:12:shop.example66:\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\"8:v1:a:1:25:alice66:\"d61f5d6544b98224707406cad371b977897ff77e2683edc6535f220f19ed3877\"54:(server::Caller::new (CallerIdentity \"alice\" \"alice\"))g0:" (Timestamp 200 0)))]
+server::cache::SharedProof::Clone::clone #6
+= (new #7 (SharedProof "proof/2:1:12:shop.example66:\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\"8:v1:a:1:25:alice66:\"d61f5d6544b98224707406cad371b977897ff77e2683edc6535f220f19ed3877\"54:(server::Caller::new (CallerIdentity \"alice\" \"alice\"))g0:" (Timestamp 200 0)))
+server::QueryOutput::into_parts #5
+= (pair (Response (Stamp "shop.example" "\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\"" "alice/s1" "v1:a:1:2" (Timestamp 200 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])
+&server::Server::pin #1 #2 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::cache_keys (server::Server::pin #1 #2 "r1") (Query "shop.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current_at "v1:a:1:2" (Revision "a" 1 2)) (Timestamp 200 0) (Timestamp 300 0)) [] "(server::Caller::new (CallerIdentity \"alice\" \"alice\"))"
+= ["proof/2:1:12:shop.example66:\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\"8:v1:a:1:25:alice66:\"d61f5d6544b98224707406cad371b977897ff77e2683edc6535f220f19ed3877\"54:(server::Caller::new (CallerIdentity \"alice\" \"alice\"))g0:"]
+server::Pin::query_with_aliases (server::Server::pin #1 #2 "r1") (Query "shop.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current_at "v1:a:1:2" (Revision "a" 1 2)) (Timestamp 200 0) (Timestamp 300 0)) []
+= (Ok (new #8 (QueryOutput (Response (Stamp "shop.example" "\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\"" "alice/s1" "v1:a:1:2" (Timestamp 200 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])))
+server::Pin::query_permission_contexts (server::Server::pin #1 #2 "r1") (Query "shop.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current_at "v1:a:1:2" (Revision "a" 1 2)) (Timestamp 200 0) (Timestamp 300 0))
+= (Ok (new #9 (QueryOutput (Response (Stamp "shop.example" "\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\"" "alice/s1" "v1:a:1:2" (Timestamp 200 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])))
+server::Server::query_permission_contexts #1 #2 (Query "shop.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current_at "v1:a:1:2" (Revision "a" 1 2)) (Timestamp 200 0) (Timestamp 300 0))
+= (Ok (new #10 (QueryOutput (Response (Stamp "shop.example" "\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\"" "alice/s1" "v1:a:1:2" (Timestamp 200 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])))
+context::Snapshot::expires (Snapshot (freshness::Source::current_at "v1:a:1:2" (Revision "a" 1 2)) (Timestamp 200 0) (Timestamp 300 0))
+= (Timestamp 200 0)
+server::Pin::query_with_proofs (server::Server::pin #1 #2 "r1") (Query "shop.example" [(Name "" [])] ScopedClaims none) (Snapshot (freshness::Source::current_at "v1:a:1:2" (Revision "a" 1 2)) (Timestamp 200 0) (Timestamp 300 0)) [] (Reuse "(server::Caller::new (CallerIdentity \"alice\" \"alice\"))" [#7] (Timestamp 50 0))
+= (Ok (new #11 (QueryOutput (Response (Stamp "shop.example" "\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\"" "alice/s1" "v1:a:1:2" (Timestamp 200 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])))
+server::QueryOutput::shared_proofs #11
+= []
+server::QueryOutput::into_parts #11
+= (pair (Response (Stamp "shop.example" "\"b4ff2768d09041d23b68100c4ad61dca255416de165abcaa31cd0a81609b4330\"" "alice/s1" "v1:a:1:2" (Timestamp 200 0)) GrantShaped [] [(Context (Name "" []) [(Name "" [])] [] false)] 0) [])

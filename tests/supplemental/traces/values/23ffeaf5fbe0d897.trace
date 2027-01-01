@@ -1,4 +1,0 @@
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-policy::Action::Clone::clone (Class Delete)
-= (Class Delete)

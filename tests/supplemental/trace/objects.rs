@@ -14,7 +14,8 @@ use authz::policy::{Alert, Evaluation, Facts, Grant};
 use authz::request::{Check, Gateway, HttpMethod, Plan, WriteSelection};
 use authz::server::cache::SharedProof;
 use authz::server::{
-    Caller, Demand, Pending, Pin, Point, PointRead, QueryOutput, Ready, Server, Status, Step,
+    Caller, Demand, NamedCall, Pending, Pin, Point, PointRead, QueryOutput, ReadCheck, Ready,
+    ReportSpelling, ServedRead, Server, Status, Step,
 };
 use authz::store::Store;
 
@@ -234,8 +235,8 @@ objects! {
     slot { Catalog, Source, Facts, Store, Caller, Server, Client, Ticket }
     moved {
         QueryOutput [response, alerts],
-        SharedProof [key, expires],
         PointRead [demand, revision],
+        ReadCheck [demand, revision],
         Pending [
             obligation, revision, subject_context, alerts, plan, selected_parents, predicates,
             batch_failures,
@@ -246,6 +247,8 @@ objects! {
         Grant [scope, effect, selection],
         Status [code, message, reason, domain, permission, resource, alerts, failed_requests],
         Demand [target, predicates, evaluations],
+        SharedProof [key, expires],
+        ReportSpelling [as_str],
     }
     view {
         Permission [key, resource_type, operation, class, is_explicit_grant_only],
@@ -300,6 +303,20 @@ impl Enc for RootSnapshot<'_> {
                 self.advice().enc(fresh),
             ],
         )
+    }
+}
+impl Enc for NamedCall<'_> {
+    fn enc(self, _: &mut Fresh) -> Val {
+        con("NamedCall", [])
+    }
+}
+impl Enc for ServedRead {
+    fn enc(self, fresh: &mut Fresh) -> Val {
+        match self {
+            ServedRead::Readable => con("Readable", []),
+            ServedRead::Hidden => con("Hidden", []),
+            ServedRead::NeedsFacts(read) => con("NeedsFacts", [read.enc(fresh)]),
+        }
     }
 }
 impl Enc for Step {
@@ -377,9 +394,14 @@ held! {
     QueryOutput {}
     SharedProof {}
     PointRead {}
+    ReadCheck {}
+    ReportSpelling {}
     Grant {}
     Status {}
-    Demand { "server::point::PointRead::demand"(read) => Some(PointRead::demand(read)) }
+    Demand {
+        "server::point::PointRead::demand"(read) => Some(PointRead::demand(read)),
+        "server::point::ReadCheck::demand"(read) => Some(ReadCheck::demand(read)),
+    }
     Catalog {
         "client::Client::catalog"(client) => Some(Client::catalog(client)),
         "store::Store::catalog"(store) => Some(Store::catalog(store)),
@@ -513,6 +535,10 @@ made! {
     Pin {
         "server::Server::pin"(server: look &'a Server, caller: look &'a Caller, revision: own String)
             => server.pin(caller, &revision).ok(),
+    }
+    NamedCall {
+        "server::Pin::named_call"(pin: look Pin<'a>, call: own super::calls::Request)
+            => pin.named_call(call.call()).ok(),
     }
     RootSnapshot {
         "descriptor::Catalog::root_snapshot"(

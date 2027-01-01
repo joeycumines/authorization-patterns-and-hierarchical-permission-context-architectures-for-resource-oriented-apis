@@ -1,0 +1,4 @@
+alias::Visibility::PartialEq::eq OwnResource OwnResource
+= true
+name::Name::Debug::fmt (Name "" []) [false]
+= (pair (Err unit) ["Name::root()"])

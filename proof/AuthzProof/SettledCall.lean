@@ -24,10 +24,11 @@ structure Keeps (p q : Pending) (c : Cause) : Prop where
   tasks : q.tasks = p.tasks
   batch : q.batch_denial = p.batch_denial
   slots : q.statuses.val.length = p.statuses.val.length
+  domain : q.domain = p.domain
 
-theorem Keeps.refl (p c) : Keeps p p c := ⟨id, rfl, rfl, rfl⟩
+theorem Keeps.refl (p c) : Keeps p p c := ⟨id, rfl, rfl, rfl, rfl⟩
 theorem Keeps.trans {p q r c} (a : Keeps p q c) (b : Keeps q r c) : Keeps p r c :=
-  ⟨fun h => b.first (a.first h), b.tasks.trans a.tasks, b.batch.trans a.batch, b.slots.trans a.slots⟩
+  ⟨fun h => b.first (a.first h), b.tasks.trans a.tasks, b.batch.trans a.batch, b.slots.trans a.slots, b.domain.trans a.domain⟩
 theorem Settled.keeps {p q c} (h : Settled p c) (k : Keeps p q c) : Settled q c := ⟨k.first h.first, h.own, k.tasks ▸ h.ahead⟩
 
 private theorem with_first {v : Verdict} {c : Cause} (own : c.group = UNDISCLOSED) {group : Std.U8} {order : Std.Usize}
@@ -47,13 +48,13 @@ private theorem verdict_none (p : Pending) (i : Std.Usize) (v) : (WithVerdict p 
 
 theorem explained_keeps {p : Pending} {c : Cause} (own : c.group = UNDISCLOSED) {item} {group : Std.U8} {order : Std.Usize}
     (late : item = none → group = UNDISCLOSED → c.order.val ≤ order.val) (denial) : Keeps p (Explained p item group order denial) c := by
-  refine ⟨fun h => ?_, by rw [(explained_judged ..).same], by rw [(explained_judged ..).same], (explained_judged ..).statuses⟩
+  refine ⟨fun h => ?_, by rw [(explained_judged ..).same], by rw [(explained_judged ..).same], (explained_judged ..).statuses, by rw [(explained_judged ..).same]⟩
   cases item with
   | none => exact with_first own (late rfl) denial h
   | some i => unfold Explained; rw [verdict_none]; exact h
 
 theorem refused_keeps (p : Pending) (item) (c : Cause) : Keeps p (RefuseNow p item) c := by
-  refine ⟨fun h => ?_, by rw [(refused_judged ..).same], by rw [(refused_judged ..).same], (refused_judged ..).statuses⟩
+  refine ⟨fun h => ?_, by rw [(refused_judged ..).same], by rw [(refused_judged ..).same], (refused_judged ..).statuses, by rw [(refused_judged ..).same]⟩
   cases item with
   | none => exact h
   | some i =>
@@ -61,7 +62,7 @@ theorem refused_keeps (p : Pending) (item) (c : Cause) : Keeps p (RefuseNow p it
     unfold Deferring; dsimp only; split <;> exact h
 
 theorem decided_keeps (p : Pending) {v : Verdict} (item) (c : Cause) (same : v.first = (VerdictOf p item).first) : Keeps p (Decided p v item) c := by
-  refine ⟨fun h => ?_, by rw [(decided_judged ..).same], by rw [(decided_judged ..).same], (decided_judged ..).statuses⟩
+  refine ⟨fun h => ?_, by rw [(decided_judged ..).same], by rw [(decided_judged ..).same], (decided_judged ..).statuses, by rw [(decided_judged ..).same]⟩
   rcases decided_of p v item none with e | ⟨rfl, e⟩
   · exact (congrArg _ e).trans h
   · exact ((congrArg _ e).trans same).trans h
@@ -73,9 +74,9 @@ private theorem lacked_keeps {p : Pending} {item addressed q} (h : Lacks p item 
   cases item with
   | none =>
     rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩
-    · unfold Spared; split <;> exact ⟨id, rfl, rfl, rfl⟩
-    · exact ⟨id, rfl, rfl, rfl⟩
-  | some i => rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact ⟨id, rfl, rfl, by first | rfl | simp⟩
+    · unfold Spared; split <;> exact ⟨id, rfl, rfl, rfl, rfl⟩
+    · exact ⟨id, rfl, rfl, rfl, rfl⟩
+  | some i => rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact ⟨id, rfl, rfl, by first | rfl | simp, rfl⟩
 
 private theorem lost_keeps {p : Pending} {item addressed q} (h : Loses p item addressed q) (c) : Keeps p q c := by
   rcases h with ⟨_, rfl⟩ | ⟨_, h⟩
@@ -119,7 +120,7 @@ private theorem other {item : Option Std.Usize} {group : Std.U8} {c : Cause} {or
     item = none → group = UNDISCLOSED → c.order.val ≤ order.val := fun _ e => (ne e).elim
 
 private theorem filled_keeps {t p n q} (h : Fills t p n (.Ok (),q)) (c) : Keeps p q c := by
-  rcases h with ⟨_, ⟨_, eq⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩ <;> cases eq <;> exact ⟨id, rfl, rfl, rfl⟩
+  rcases h with ⟨_, ⟨_, eq⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩ <;> cases eq <;> exact ⟨id, rfl, rfl, rfl, rfl⟩
 
 private theorem search_keeps {c : Cause} (own : c.group = UNDISCLOSED) {t p key range rows q} (h : ResolvesMatches t p key range rows (.Ok (),q)) :
     Keeps p q c := by
@@ -127,7 +128,7 @@ private theorem search_keeps {c : Cause} (own : c.group = UNDISCLOSED) {t p key 
     split
     · exact .refl ..
     · exact explained_keeps own (other (by decide)) _
-  have start (alerts) : Keeps p {p with alerts} c := ⟨id, rfl, rfl, rfl⟩
+  have start (alerts) : Keeps p {p with alerts} c := ⟨id, rfl, rfl, rfl, rfl⟩
   unfold ResolvesMatches at h
   cases needs : t.needs.val with
   | nil => rw [needs] at h; cases h
@@ -189,11 +190,11 @@ theorem applied_keeps {p t e q c} (h : AppliesFor p t e (.Ok (),q)) (here : t �
       unfold CollisionUpdate at h
       cases item with
       | none => cases h
-      | some i => rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h; exact ⟨id, rfl, rfl, by first | rfl | simp [WithFinding]⟩
+      | some i => rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h; exact ⟨id, rfl, rfl, by first | rfl | simp [WithFinding], rfl⟩
     all_goals
       obtain ⟨_, result, _, _, h⟩ := h
       cases result <;> cases h
-      exact ⟨id, rfl, rfl, by first | rfl | simp [WithFinding]⟩
+      exact ⟨id, rfl, rfl, by first | rfl | simp [WithFinding], rfl⟩
   unfold AppliesFor at h
   cases work : t.work <;> cases e <;> simp only [work] at h
   case Read.Row d row =>
@@ -205,14 +206,14 @@ theorem applied_keeps {p t e q c} (h : AppliesFor p t e (.Ok (),q)) (here : t �
       · exact walked
     · cases h
   case HandlerPolicy.Policy | DeploymentPolicy.Policy =>
-    rcases h with ⟨_, ⟨_, h⟩ | ⟨_, h⟩⟩ | ⟨_, h⟩ <;> cases h; exact .refl ..
+    rw [PolicyReport.passed h |>.2.2.2]; exact .refl ..
   case Resolve.Matches =>
     rcases h with ⟨_, h⟩ | ⟨_, h⟩
     · exact search_keeps s.own h
     · cases h
   case FilterParents.Parents | FilterItems.Items =>
     rcases h with ⟨_, r, _, h⟩ | ⟨_, h⟩
-    · cases r <;> cases h; exact ⟨id, rfl, rfl, by first | rfl | simp [WithFinding]⟩
+    · cases r <;> cases h; exact ⟨id, rfl, rfl, by first | rfl | simp [WithFinding], rfl⟩
     · cases h
   case Destination.Destination =>
     rcases h with ⟨_, h⟩ | ⟨_, h⟩
@@ -220,7 +221,7 @@ theorem applied_keeps {p t e q c} (h : AppliesFor p t e (.Ok (),q)) (here : t �
     · cases h
   case PartialBatch.Batch =>
     rcases h with ⟨_, r, statuses, records, eq⟩ | ⟨_, h⟩
-    · cases eq; exact ⟨id, rfl, rfl, records.length⟩
+    · cases eq; exact ⟨id, rfl, rfl, records.length, rfl⟩
     · cases h
   all_goals cases h
 
@@ -697,10 +698,11 @@ private theorem denied_at_end {p : Pending} {c : Cause} (settled : p.verdict.fir
     · have here : some s ∈ p.statuses.val := Scan.First.mem (P := (· ≠ none)) first
       rw [single.slots] at here; cases here
 
-/-- A policy handler decides this, or a new resource is to take a free name. -/
-def Beyond (t : server.flow.Task) : Prop :=
+/-- What refuses the call beside its requirements: a policy, which writes its own denial, or the name of a new resource that is taken. -/
+def Beyond (domain : Str) (t : server.flow.Task) (s : server.Status) : Prop :=
   match t.work with
-  | .HandlerPolicy _ | .DeploymentPolicy _ | .Destination .. => True
+  | .HandlerPolicy _ | .DeploymentPolicy _ => ∃ key shown, Denial.Issued domain key shown s
+  | .Destination .. => s = t.denial
   | _ => False
 
 private theorem _root_.AuthzProof.Enforcement.RecordsFailures.fault {domain slots fs out} (h : RecordsFailures domain slots fs out) {st} (e : out.1 = .Err st) :
@@ -711,16 +713,16 @@ private theorem _root_.AuthzProof.Enforcement.RecordsFailures.fault {domain slot
   | refused => cases e; rfl
 
 /-- An answer fails by itself only when a policy refuses, a name is taken, or the host's answer is not one the question allows. -/
-private theorem fails_alone {p : Pending} {t e q st} (h : AppliesFor p t e (.Err st,q)) (denial : IsDenial (some st)) : Beyond t ∧ st = t.denial := by
+private theorem fails_alone {p : Pending} {t e q st} (h : AppliesFor p t e (.Err st,q)) (denial : IsDenial (some st)) : Beyond p.domain t st := by
   have fault {domain} (e : st = Handler.unavailable domain) : False := by
     subst e; obtain ⟨_, _, _, e⟩ := denial; cases e
   unfold AppliesFor at h
   unfold Beyond
   cases work : t.work <;> cases e <;> simp only [work] at h
   all_goals try solve | cases h; exact (fault rfl).elim
+  case HandlerPolicy.Policy | DeploymentPolicy.Policy => exact h.refused.2.resolve_right fault
   all_goals rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;> try solve | cases h; exact (fault rfl).elim
   case Read.Row => obtain ⟨_, _, h⟩ := h; cases h
-  case HandlerPolicy.Policy | DeploymentPolicy.Policy => rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h; exact ⟨trivial, rfl⟩
   case Resolve.Matches => obtain ⟨_, e⟩ := h.faulted; exact (fault e).elim
   case FilterParents.Parents | FilterItems.Items =>
     obtain ⟨r, filters, h⟩ := h
@@ -739,7 +741,7 @@ private theorem fails_alone {p : Pending} {t e q st} (h : AppliesFor p t e (.Err
       rw [mine] at denial ⊢
       rcases taken with ⟨_, e⟩ | ⟨_, e⟩
       · rw [e] at denial; obtain ⟨_, _, _, e⟩ := denial; cases e
-      · exact ⟨trivial, e⟩
+      · exact e
     all_goals
       obtain ⟨_, result, _, _, h⟩ := h
       cases result <;> cases h; exact (fault rfl).elim
@@ -749,10 +751,10 @@ private theorem fails_alone {p : Pending} {t e q st} (h : AppliesFor p t e (.Err
     exact (fault (records.fault rfl)).elim
 
 /-- **Every denial of the call says the same.** Whatever a host reports, in whatever order and number, a PERMISSION_DENIED about what the caller named
-is the settled one: for a row that is hidden, one of another collection, several matches or none. The others are a policy's own, or that of a
+is the settled one: for a row that is hidden, one of another collection, several matches or none. The others are written by a policy, or are that of a
 name for a new resource, and by `settled_refusal` neither comes after a refusal. -/
 theorem settled_denial {p : Pending} {c : Cause} (s : Settled p c) (single : Single p) {E rest reply} (h : Histories p E reply rest) :
-    ∀ {st}, reply = .Err st → IsDenial (some st) → ∃ alerts, st = {c.denial with alerts := alerts} ∨ ∃ t ∈ p.tasks.val, Beyond t ∧ st = {t.denial with alerts := alerts} := by
+    ∀ {st}, reply = .Err st → IsDenial (some st) → ∃ alerts, st = {c.denial with alerts := alerts} ∨ ∃ t ∈ p.tasks.val, ∃ own, Beyond p.domain t own ∧ st = {own with alerts := alerts} := by
   induction h with
   | waiting | released => nofun
   | @advanced p e next E reply rest use _ ih =>
@@ -767,8 +769,8 @@ theorem settled_denial {p : Pending} {c : Cause} (s : Settled p c) (single : Sin
       have next := s.keeps k
       have single' := single.keeps k
       have := ih ⟨next.first, next.own, next.ahead⟩ ⟨single'.batch, single'.slots⟩ eq denial
-      change ∃ _, _ ∨ ∃ t ∈ q.tasks.val, _ at this
-      rwa [k.tasks] at this
+      change ∃ _, _ ∨ ∃ t ∈ q.tasks.val, ∃ own, Beyond q.domain t own ∧ _ at this
+      rwa [k.tasks, k.domain] at this
   | @refused p e st E use =>
     intro st' eq denial
     cases eq
@@ -782,8 +784,7 @@ theorem settled_denial {p : Pending} {c : Cause} (s : Settled p c) (single : Sin
       exact ⟨_, .inl (denied_at_end (p := {q with cursor := i}) (k.first s.first) ⟨single'.batch, single'.slots⟩ adv denial)⟩
     | Err s' =>
       cases go
-      obtain ⟨beyond, own⟩ := fails_alone ap denial
-      exact ⟨_, .inr ⟨t, List.mem_of_getElem? at_, beyond, by rw [own]⟩⟩
+      exact ⟨_, .inr ⟨t, List.mem_of_getElem? at_, _, fails_alone ap denial, rfl⟩⟩
 
 /-! ## The prepared call -/
 

@@ -56,7 +56,7 @@ def deferred (b : BatchSetup) (p : Pending) : Pending :=
 def pack (p : Pending) :=
   (p.revision,p.subject,p.domain,p.alerts,p.rules,p.predicates,p.errors,p.plan,p.tasks,
     p.cursor,p.effects,p.statuses,p.verdict,p.verdicts,p.batch_denial,p.outer,p.refuse_after,p.missing,
-    p.partial,p.all_failed,p.invalid,p.allow_missing,p.kind,p.parents,p.selected)
+    p.partial,p.all_failed,p.invalid,p.allow_missing,p.kind,p.parents,p.selected,p.open,p.batch)
 
 abbrev Cursor := Slice server.Effect × Slice (Option server.Status) × Slice server.verdict.Verdict × Std.Usize
 def cursor (v : Slots) (i : Std.Usize) : Cursor := (v.1,v.2.1,v.2.2,i)
@@ -65,9 +65,9 @@ abbrev body (b : BatchSetup) (x : Cursor) :=
   let p := b.initial
   let plan := b.plan
   let m := b.method
-  Pending.batch_loop.body p.revision p.subject p.domain p.alerts p.rules p.predicates p.errors
+  Pending.schedule_batch_loop.body p.revision p.subject p.domain p.alerts p.rules p.predicates p.errors
     p.plan p.tasks p.cursor p.verdict b.denial p.tasks.len p.refuse_after p.missing b.partialMode b.failure
-    p.invalid p.allow_missing p.kind p.parents p.selected b.server b.authority m.rpc m.input
+    p.invalid p.allow_missing p.kind p.parents p.selected p.open p.batch b.server b.authority m.rpc m.input
     m.disposition m.effect m.requirements m.address m.batch m.item_filter m.server_streaming m.writer plan.operation
     plan.items plan.chosen_id plan.writes plan.batch_mask plan.blank plan.target plan.hidden plan.parent plan.partial plan.allow_missing
     plan.validate_only plan.invalid b.key b.denial p.tasks.len b.region x.1 x.2.1 x.2.2.1 x.2.2.2
@@ -130,7 +130,7 @@ theorem turn (b : BatchSetup) {v : Slots} {i j : Std.Usize} {it}
     Gives (PassView cursor pack j) (b.body (cursor v i)) (b.Turn i it v) := by
   obtain ⟨lt,eq⟩ := List.getElem?_eq_some_iff.mp read
   have test : i < alloc.vec.Vec.len b.plan.items := ShapeBound.below.mpr lt
-  simp only [body,cursor,Pending.batch_loop.body,test,ite_true,ShapeBound.index_eq _ _ lt,eq,bind_ok]
+  simp only [body,cursor,Pending.schedule_batch_loop.body,test,ite_true,ShapeBound.index_eq _ _ lt,eq,bind_ok]
   unfold Turn
   refine bind_fact (item_status _ _ _ _ _ _ _ inputs key) (fun st _ => ?_)
   by_cases mode : b.partialMode = true

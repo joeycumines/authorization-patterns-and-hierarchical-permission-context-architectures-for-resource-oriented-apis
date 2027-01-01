@@ -507,7 +507,9 @@ impl Batch {
     pub fn parent(&self) -> Option<&Binding> {
         self.parent.as_ref()
     }
-    /// Fields that may be specified on the batch or its items.
+    /// Fields that may be specified on the batch or its items. A request with
+    /// two different values is invalid, but the handler must compare what two
+    /// messages other than masks hold, and two floating-point numbers in JSON.
     pub fn hoisted_fields(&self) -> &[String] {
         &self.hoisted
     }

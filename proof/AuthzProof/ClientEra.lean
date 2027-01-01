@@ -318,7 +318,7 @@ theorem accepted_other_advances_slot {c i out} (h : ClientHistory.Law c i out)
   | sent _ | updated _ | invalidated | evicted _ => simp [hout] at acc
   | delivered receipt =>
     cases receipt with
-    | Ignored | Cleared _ | Incomplete _ | Rejected _ => simp [hout] at acc
+    | Ignored | Unchanged | Cleared _ | Incomplete _ | Rejected _ => simp [hout] at acc
     | Accepted refresh discarded =>
       simp only [hout, Option.some.injEq] at acc
       subst acc

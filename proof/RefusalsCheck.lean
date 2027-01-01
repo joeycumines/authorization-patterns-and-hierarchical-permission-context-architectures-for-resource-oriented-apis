@@ -55,7 +55,7 @@ kernel_reduction started : starts =
 def callers : Result (List (core.result.Result server.Caller policy.expand.PolicyError)) :=
   [(t%"",t%"alice/1"),(t%"alice",t%""),(t%"alice",t%"alice/1")].mapM fun (who,context_) => server.Caller.new ⟨who,context_⟩
 kernel_reduction identified : callers =
-  .ok [.Err .InvalidSubject,.Err .InvalidSubject,.Ok ⟨t%"alice",t%"alice/1",.Unrestricted,.Supplement nil⟩]
+  .ok [.Err .InvalidSubject,.Err .InvalidSubject,.Ok ⟨t%"alice",t%"alice/1",.Unrestricted,nil,.Supplement nil⟩]
 
 /-! ## Asking for contexts (§§3.4, 3.8, 4.1, 4.3) -/
 
@@ -63,7 +63,7 @@ kernel_reduction identified : callers =
 def replica (epoch : Std.U64) (state : freshness.ReplicaState) : Result (Option freshness.Source) := do
   match ← freshness.Revision.new t%"auth" ⟨2,by decide⟩ ⟨7,by decide⟩ with
   | .Err _ => return none
-  | .Ok at_ => match ← freshness.Source.impl.replica at_ epoch state with
+  | .Ok at_ => match ← freshness.Source.replica at_ epoch state with
     | .Err _ => return none
     | .Ok source => return some source
 
@@ -90,7 +90,7 @@ def pinned {α : Type} (mode : context.Projection) (policy_ : policy.document.Po
   | .Err s => return .refused s
   | .Ok pin => return .done (← next pin)
 
-def current : freshness.Source := ⟨t%"t1",none⟩
+def current : freshness.Source := ⟨t%"t1",.Current none⟩
 def ask (pin : server.Pin) (q : context.Query) (source : freshness.Source) : Result (Option server.QueryError) := do
   return why (← server.point.Pin.query_permission_contexts pin q ⟨source,seconds 2000,seconds 1500⟩)
 def asks : Result (Trace (List (Option server.QueryError) × List (Option server.QueryError))) := do

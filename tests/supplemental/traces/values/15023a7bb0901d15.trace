@@ -1,0 +1,6 @@
+policy::evolution::MethodPart::Clone::clone Signature
+= Signature
+policy::Grant::forbid (Name "" []) (Roles [])
+= (new #0 (Grant (Name "" []) Forbid (Roles [])))
+policy::document::Assignment::Clone::clone (Assignment (Group "a") #0)
+= (Assignment (Group "a") (new #1 (Grant (Name "" []) Forbid (Roles []))))

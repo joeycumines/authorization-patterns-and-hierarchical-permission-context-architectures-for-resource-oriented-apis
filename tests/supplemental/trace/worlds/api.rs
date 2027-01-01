@@ -494,6 +494,26 @@ impl Api {
         Request::new(rpc.path.clone(), tree)
     }
 
+    /// The path of a string in the requests to an RPC, or one that may not be.
+    pub fn text_path(&self, choices: &mut Choices<'_>, call: &Val) -> String {
+        let mut fields = match self.rpc_of(call) {
+            Some(rpc) => &rpc.fields[..],
+            None => &[],
+        };
+        let mut path = String::new();
+        while !fields.is_empty() {
+            let field = &fields[choices.below(fields.len())];
+            path.push_str(&field.name);
+            path.push_str(if field.repeated { "[]" } else { "" });
+            let Kind::Message(inner) = &field.kind else {
+                return path;
+            };
+            path.push('.');
+            fields = inner;
+        }
+        choices.pick(&["", "name", "missing", "name.name"]).into()
+    }
+
     /// Mostly a well formed request.
     pub fn any_call(&self, choices: &mut Choices<'_>) -> Val {
         let request = self.request(choices);
@@ -510,6 +530,12 @@ impl Api {
     /// Whether a call is to a method that takes a list of items.
     pub fn is_batch(&self, call: &Val) -> bool {
         self.rpc_of(call).is_some_and(|rpc| rpc.is_batch)
+    }
+
+    /// Whether a call is to a standard Delete.
+    pub fn is_delete(&self, call: &Val) -> bool {
+        self.rpc_of(call)
+            .is_some_and(|rpc| rpc.path.contains("/Delete"))
     }
 
     /// Whether a call is to a method that declares a filter for its results.
@@ -848,6 +874,17 @@ impl Request {
             Encoding::ProtoJson => self.json.clone().into_bytes(),
         };
         call(&self.rpc, encoding, body)
+    }
+
+    /// The name in its `parent` field.
+    pub fn parent(&self) -> Option<&str> {
+        let Tree::Message(fields) = &self.tree else {
+            return None;
+        };
+        fields.iter().find_map(|(_, name, value)| match value {
+            Tree::Text(text) if name == "parent" => Some(&text[..]),
+            _ => None,
+        })
     }
 
     /// Whether an item's mask has a path that the mask of its batch neither

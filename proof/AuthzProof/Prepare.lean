@@ -10,12 +10,15 @@ open Gives SchemaRules Grants
 
 theorem aim {s : server.Server} {a : server.Authority} {m : descriptor.Method} {plan : request.Plan} {p : Pending}
     (inputs : PreparedInputs a m plan) (base : BeforeEffects a (OuterWork plan) p)
-    (populated : ¬ IsBatch m plan → plan.operation.val ≠ []) :
+    (populated : ¬ IsBatch m plan → plan.operation.val ≠ []) (whole : p.batch = none) :
     Gives Eq (Pending.aim p s a m plan) (Aim s a m plan p) := by
   obtain ⟨_,many,isMany⟩ := is_batch m plan
   unfold Pending.aim Aim
   refine known many (pick_iff isMany (fun _ => ?_) (fun no => ?_))
-  · exact known (verdict_is_absent _) (bind_fact (batch s (inputs.batch (base.told _))) (fun _ _ => ret rfl))
+  · refine known (verdict_is_absent _) ?_
+    have once : core.option.Option.is_some p.batch = false := by rw [whole]; rfl
+    simp only [once,Bool.false_eq_true,ite_false]
+    exact (bind_fact (batch s (inputs.batch (base.told _))) (fun _ _ => ret rfl))
   refine known (verdict_is_absent _) (pick (fun _ => ?_) (fun _ => ?_))
   · obtain ⟨d,run,means⟩ := delete_kind p.kind
     obtain ⟨o,other,others⟩ := misses_another m plan.operation
@@ -43,7 +46,7 @@ private theorem idempotent (m : descriptor.Method) (plan : request.Plan) {batch 
 
 theorem prepare (s : server.Server) (a : server.Authority) (m : descriptor.Method)
     (plan : request.Plan) (inputs : PreparedInputs a m plan) :
-    Gives Eq (Pending.prepare s a m plan) (Prepare s a m plan) := by
+    Gives Eq (Pending.prepare s a m plan none) (Prepare s a m plan) := by
   unfold Pending.prepare Prepare
   refine known (server_domain _) (bind_fact (kind _ _) (fun k _ => ?_))
   refine known (start _ _ _ _) (bind_fact (test_result (is_malformed plan)) (fun invalid _ => ?_))
@@ -70,11 +73,19 @@ theorem prepare (s : server.Server) (a : server.Authority) (m : descriptor.Metho
   have startQueue : Queue a 0 0 p.tasks := Queue.empty a 0 0
   refine follow (schedule_checks s a m plan.target plan.hidden plan.operation none p inputs.operation
     ⟨by simp [InSlot],by simp [InSlot]⟩ startQueue (by simp [InSlot]) (by unfold OuterWork at room;omega)
-    inputs.authority.rules) ?_ (fun _ _ => rfl)
+    inputs.authority.rules (Nat.zero_le _)) ?_ (fun _ _ => rfl)
   intro state scheduled
   have base : BeforeEffects a (OuterWork plan) state := scheduled.outer inputs.authority
-  exact follow (aim inputs base populated)
-    (fun q made => launch s a _ ((made.framed base inputs).with_plan plan)) (fun _ _ => rfl)
+  have whole : state.batch = none := scheduled.whole
+  have kept : {state with batch := none} = state := by cases state; cases whole; rfl
+  let tail : Update Pending → Result Reply := fun x => do
+    match ← core.result.Result.Insts.CoreOpsTry.branch x.1 with
+    | .Continue _ => Pending.launch {x.2 with plan := Option.some plan} s a
+    | .Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Step (core.convert.FromSame server.Status) residual
+  exact via (y := Pending.aim state s a m plan >>= tail) (congrArg (fun q => Pending.aim q s a m plan >>= tail) kept)
+    (follow (aim inputs base populated whole)
+      (fun q made => launch s a _ ((made.framed base inputs).with_plan plan)) (fun _ _ => rfl))
 
 #print axioms prepare
 end AuthzProof.Enforcement

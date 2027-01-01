@@ -1,516 +1,394 @@
 module
 public import AuthzProof.ProjectionServer
-public import AuthzProof.FencingIdentity
+public import AuthzProof.ProofBasis
 
-/-! §3.8, shared proofs. The storage key spells every input a proof depends on,
-    each with its length, so two keys agree only when all of those inputs do.
-    A proof that comes back under its own key is therefore the projection this
-    pin would have computed, stamped for this session and no longer lived. -/
+/-! §3.8, shared proofs from end to end. A host may keep what replies lend and
+    hand it back to any later query, whichever caller, session, snapshot or
+    publication that query has. The answer says what a projection made now would
+    say, and lives no longer than the proofs it uses. -/
 
 @[expose] public section
-open Aeneas.Bounded authz Std.Do
+open Aeneas.Bounded authz
 set_option linter.deprecated.syntax false
 
 namespace AuthzProof.ProjectionCache
-open Gives Freshness FreshnessComplete ProjectionServer ProjectionAnswer ProjectionAnchors ProjectionContext ContextProjectionAnchors
-open Hierarchy PlanNames NameOrder Triple Enforcement ContextWire
+open Gives ProjectionServer ProjectionAnswer ProjectionAnchors ProjectionContext ProjectionGroups ContextProjectionAnchors
+open Hierarchy PlanNames NameOrder Grants Publication Enforcement ContextReuse ProofBasis FreshnessComplete
 
-/-! ## Spelling a key -/
+/-! ## Who shares a cache -/
 
-def Part (s : Bytes) : Bytes := DecimalBytesSpec s.length ++ Colon :: s
+/-- §3.8, the host's duty. Where two servers that share a cache report one descriptor tag and one policy publication,
+    they hold the same store. A server that is only ever replaced in place keeps this with itself. -/
+def OneHistory (servers : server.Server → Prop) : Prop :=
+  ∀ s t, servers s → servers t → s.descriptor_etag = t.descriptor_etag → s.store.revision = t.store.revision → s.store = t.store
 
-theorem decimal_value (n : Nat) : DigitValue (DecimalBytesSpec n) = n := by
-  by_cases z : n = 0
-  · subst z; rw [decimalBytesSpec_zero]; decide
-  · rw [decimalBytesSpec_pos z]; exact (digits_mean n).1
+/-- §3.8. No two sessions that share the cache have one SHA-256 digest, unless they add the same to the policy. Some
+    pair of all possible sessions does, so this is about those that were there. -/
+def Unmistaken (callers : server.Caller → Prop) : Prop :=
+  ∀ a b, callers a → callers b → Seal (SessionSpelling.SessionText a) = Seal (SessionSpelling.SessionText b) →
+    SessionSpelling.SessionText a = SessionSpelling.SessionText b
 
-/-- Text before the first colon is determined. -/
-theorem before_colon {a b x y : Bytes} (na : Colon ∉ a) (nb : Colon ∉ b) (h : a ++ Colon :: x = b ++ Colon :: y) :
-    a = b ∧ x = y := by
-  induction a generalizing b with
-  | nil =>
-    cases b with
-    | nil => simpa using h
-    | cons c b => simp at h; exact absurd (h.1 ▸ List.mem_cons_self) nb
-  | cons c a ih =>
-    cases b with
-    | nil => simp at h; exact absurd (h.1 ▸ List.mem_cons_self) na
-    | cons d b =>
-      simp only [List.cons_append, List.cons.injEq] at h
-      obtain ⟨rfl, h⟩ := h
-      obtain ⟨rfl, e⟩ := ih (fun m => na (List.mem_cons_of_mem _ m)) (fun m => nb (List.mem_cons_of_mem _ m)) h
-      exact ⟨rfl, e⟩
+/-- The servers that share one cache, and the callers they answered. -/
+structure Fleet where
+  servers : server.Server → Prop
+  callers : server.Caller → Prop
 
-theorem decimal_colon {m n : Nat} {x y : Bytes} (h : DecimalBytesSpec m ++ Colon :: x = DecimalBytesSpec n ++ Colon :: y) :
-    m = n ∧ x = y := by
-  obtain ⟨d, r⟩ := before_colon (decimal_no_colon m) (decimal_no_colon n) h
-  exact ⟨by rw [← decimal_value m, d, decimal_value], r⟩
+structure Fleet.Coherent (f : Fleet) : Prop where
+  history : OneHistory f.servers
+  sessions : Unmistaken f.callers
 
-theorem part_inj {a b x y : Bytes} (h : Part a ++ x = Part b ++ y) : a = b ∧ x = y := by
-  simp only [Part, List.append_assoc, List.cons_append] at h
-  obtain ⟨len, rest⟩ := decimal_colon h
-  exact List.append_inj rest len
+abbrev Resting (s : server.Server) (a : server.Authority) (q : context.Query) (snapshot : context.Snapshot) (claims : Str) : Option Inputs :=
+  Basis s a (Negotiated s.store.projection q.maximum) snapshot claims
 
-/-- Every input a proof depends on. -/
-structure Inputs where
-  service : Str
-  etag : Str
-  revision : freshness.Revision
-  principal : Str
-  claims : Str
-  anchor : name.Name
-  profile : context.Profile
-  publication : Std.U64
+/-- One query through a pin of one of these servers. -/
+structure Puts (f : Fleet) (s : server.Server) (caller : server.Caller) (revision : Str) (pin : server.Pin)
+    (q : context.Query) (snapshot : context.Snapshot) (aliases : Slice alias.Alias) (claims : Str) : Prop where
+  member : f.servers s
+  known : f.callers caller
+  serving : Serving s
+  held : Invocation s caller
+  pinned : Pinned s caller revision (.Ok pin)
+  asked : Presentable s pin.authority.rules.val.length q
+  targets : Targets (.Verified aliases)
+  dated : ∀ r, Dated snapshot.source = some r → Sound r
+  /-- The parts of the storage key are live together. -/
+  live : ∀ i, Resting s pin.authority q snapshot claims = some i → Storage.Addressable 1 i.bytes
 
-def Opening : Bytes := (Str.ofBytes [112, 114, 111, 111, 102, 47, 49, 58]).bytes.val
+/-- A proof that these servers lent: some reply of theirs computed it, and that reply may itself have used lent
+    proofs. Only `shared_proofs` makes one, so a cache holds nothing else. -/
+inductive Lent (f : Fleet) : server.cache.SharedProof → Prop where
+  | reply {s caller revision pin q snapshot aliases} {reuse : server.cache.Reuse} {o ps p}
+      (puts : Puts f s caller revision pin q snapshot aliases reuse.claims_digest)
+      (kept : ∀ p ∈ reuse.proofs.val, Lent f p)
+      (answered : server.cache.Pin.query_with_proofs pin q snapshot aliases reuse = .ok (.Ok o))
+      (small : o.response.key_sets.val.length < 2 ^ 31)
+      (lends : server.cache.QueryOutput.shared_proofs o = .ok ps) (mem : p ∈ ps.val) : Lent f p
 
-def ProfileText : context.Profile → Bytes
-  | .GrantShaped => (Str.ofBytes [103, 114, 97, 110, 116]).bytes.val
-  | .ScopedClaims => (Str.ofBytes [115, 99, 111, 112, 101, 100]).bytes.val
+/-! ## Equal spellings, equal rules -/
 
-def Inputs.text (i : Inputs) : Bytes :=
-  Opening ++ (DecimalBytesSpec i.publication.val ++ Colon :: (Part i.service.bytes.val ++ (Part i.etag.bytes.val ++
-    (Part (TokenBytes i.revision) ++ (Part i.principal.bytes.val ++ (Part i.claims.bytes.val ++
-      (Part i.anchor.path.bytes.val ++ ProfileText i.profile)))))))
+theorem resting {s a q snapshot claims i} (h : Resting s a q snapshot claims = some i) :
+    a.alerts.val = [] ∧ claims.bytes.val ≠ [] ∧ s.store.catalog.service = some i.service ∧ Dated snapshot.source = some i.revision ∧
+      i = ⟨s.store.revision, i.service, s.descriptor_etag, i.revision, a.principal, a.session, claims,
+        Negotiated s.store.projection q.maximum⟩ := by
+  unfold Resting Basis at h
+  split at h
+  · cases h
+  next open_ =>
+    simp only [not_or, not_not] at open_
+    obtain ⟨service, es, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨revision, er, rfl⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨open_.2, open_.1, es, er, rfl⟩
 
-/-- Equal keys, equal inputs. -/
-theorem Inputs.text_inj {a b : Inputs} (h : a.text = b.text) (va : RevisionValid a.revision) (vb : RevisionValid b.revision)
-    (ua : Utf8Valid a.revision.authority.bytes.val) (room : a.text.length < UScalarTy.Usize.size)
-    (ca : Canonical a.anchor) (cb : Canonical b.anchor) : a = b := by
-  have short : (TokenBytes a.revision).length < UScalarTy.Usize.size := by
-    simp only [Inputs.text, Part, List.length_append, List.length_cons] at room; omega
-  unfold Inputs.text at h
-  obtain ⟨pub, h⟩ := decimal_colon (List.append_cancel_left h)
-  obtain ⟨service, h⟩ := part_inj h
-  obtain ⟨etag, h⟩ := part_inj h
-  obtain ⟨revision, h⟩ := part_inj h
-  obtain ⟨principal, h⟩ := part_inj h
-  obtain ⟨claims, h⟩ := part_inj h
-  obtain ⟨anchor, h⟩ := part_inj h
-  have text {x y : Str} (e : x.bytes.val = y.bytes.val) : x = y := by
-    cases x; cases y; exact congrArg _ (Slice.val_inj e)
-  have profile : a.profile = b.profile := by
-    revert h; cases a.profile <;> cases b.profile <;> simp [ProfileText, Str.ofBytes]
-  have rev := shared_reference_revision va vb ua short revision
-  have name := name_inj ca cb anchor
-  have service := text service
-  have etag := text etag
-  have principal := text principal
-  have claims := text claims
-  have pub := UScalar.val_inj pub
-  clear va vb ua ca cb room short h revision anchor
-  cases a; cases b
-  dsimp only at *
-  subst_vars; rfl
+/-- Two queries whose bases hold one digest rest on one session. -/
+theorem Fleet.Coherent.resting_apart {f : Fleet} (one : f.Coherent) {s t caller caller' revision revision' pin pin' q q' snapshot snapshot' aliases aliases'
+    claims claims'} (a : Puts f s caller revision pin q snapshot aliases claims) (b : Puts f t caller' revision' pin' q' snapshot' aliases' claims')
+    {i j : Inputs} (ha : Resting s pin.authority q snapshot claims = some i) (hb : Resting t pin'.authority q' snapshot' claims' = some j)
+    (same : Seal i.session.bytes.val = Seal j.session.bytes.val) : i.session.bytes.val = j.session.bytes.val := by
+  obtain ⟨_, _, _, _, ea⟩ := resting ha
+  obtain ⟨_, _, _, _, eb⟩ := resting hb
+  rw [ea, eb] at same ⊢
+  dsimp only at same ⊢
+  rw [pinned_session a.pinned, pinned_session b.pinned] at same ⊢
+  exact one.sessions _ _ a.known b.known same
 
-/-! ## Writing it -/
+/-- **One basis, one set of rules.** Two queries that rest on the same inputs read the same store, and their callers
+    resolve to the same rules, whatever either session is called or how long it lives. -/
+theorem same_rules {f : Fleet} (one : f.Coherent) {s t caller caller' revision revision' pin pin' q q' snapshot snapshot' aliases aliases'
+    claims claims'} (a : Puts f s caller revision pin q snapshot aliases claims) (b : Puts f t caller' revision' pin' q' snapshot' aliases' claims')
+    {i : Inputs} (ha : Resting s pin.authority q snapshot claims = some i) (hb : Resting t pin'.authority q' snapshot' claims' = some i) :
+    s.store = t.store ∧ pin.authority.rules = pin'.authority.rules ∧
+      Negotiated s.store.projection q.maximum = Negotiated t.store.projection q'.maximum := by
+  obtain ⟨_, _, _, _, ea⟩ := resting ha
+  obtain ⟨_, _, _, _, eb⟩ := resting hb
+  have same := ea.symm.trans eb
+  simp only [Inputs.mk.injEq] at same
+  obtain ⟨edition, _, etag, _, who, session, _, shape⟩ := same
+  have store := one.history s t a.member b.member etag edition
+  refine ⟨store, ?_, shape⟩
+  obtain ⟨_, _, _, _, pa, _, ra⟩ := pinned_fields a.pinned
+  obtain ⟨_, _, _, _, pb, _, rb⟩ := pinned_fields b.pinned
+  have text : SessionSpelling.SessionText caller = SessionSpelling.SessionText caller' := by
+    rw [← pinned_session a.pinned, ← pinned_session b.pinned, session]
+  obtain ⟨cred, sites, grants⟩ := SessionSpelling.session_tells text (fun x m => (a.held.sites x m).1) (fun x m => (b.held.sites x m).1)
+    (fun g m => (a.held.grants g m).1) (fun g m => (b.held.grants g m).1)
+  have principal : caller.principal = caller'.principal := pa.symm.trans (who.trans pb)
+  have agree : ∀ out, Resolution s caller out → Resolution t caller' out := fun out h => by
+    unfold Resolution SelectedPolicy Storage.supplied at h ⊢
+    rw [← principal, ← cred, ← sites, ← grants, ← store]
+    exact h
+  obtain ⟨_, _, _, rfl, only⟩ := resolution b.serving b.held
+  have eq := ((only _).mp (agree _ ra)).trans ((only _).mp rb).symm
+  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at eq
+  exact eq.1
 
-private theorem component_exact (key part : Str)
-    (room : key.bytes.val.length + (Part part.bytes.val).length < UScalarTy.Usize.size) :
-    ∃ out, server.cache.component key part = .ok out ∧ out.bytes.val = key.bytes.val ++ Part part.bytes.val := by
-  simp only [Part, List.length_append, List.length_cons] at room
-  obtain ⟨i, ri, ei⟩ : ∃ i, core.str.Str.len part = .ok i ∧ i.val = part.bytes.val.length := ⟨_, rfl, by simp⟩
-  have cast : (UScalar.cast .U64 i).val = part.bytes.val.length := by
-    rw [UScalar.cast_val_of_lt _ (by rw [ei]; exact part.bytes.bound), ei]
-  obtain ⟨a, _, ra, rfl, la⟩ := push_number key (UScalar.cast .U64 i) (by rw [cast]; omega)
-  have la := (la a).mpr rfl
-  rw [cast] at la
-  obtain ⟨b, rb, lb⟩ := Text.append a (Str.ofBytes [58]) (by rw [la]; simp [Str.ofBytes]; omega)
-  obtain ⟨c, rc, lc⟩ := Text.append b part (by rw [lb, la]; simp [Str.ofBytes]; omega)
-  refine ⟨c, by simp only [server.cache.component, ri, lift, ra, rb, rc, bind_ok], ?_⟩
-  rw [lc, lb, la]
-  simp only [Part, List.append_assoc]
-  rfl
+/-! ## One query with proofs -/
 
-/-- §3.8: every component must be present, or the cache is bypassed. -/
-def Present (i : Inputs) : Prop :=
-  i.service.bytes.val ≠ [] ∧ i.etag.bytes.val ≠ [] ∧ i.principal.bytes.val ≠ [] ∧ i.claims.bytes.val ≠ []
+theorem profile_exact (mode : context.Projection) (asked : context.Profile) : context.Projection.profile mode asked = .ok (Negotiated mode asked) := by
+  cases mode with
+  | Declarations | Direct => rfl
+  | Indexed m b => cases m <;> cases asked <;> rfl
 
-theorem encode_exact (i : Inputs) (room : i.text.length < UScalarTy.Usize.size) :
-    ∃ out, server.cache.encode i.service i.etag i.principal i.anchor i.profile i.publication ⟨i.revision, i.claims⟩ = .ok out ∧
-      match out with
-      | none => ¬ Present i
-      | some key => Present i ∧ key.bytes.val = i.text := by
-  unfold server.cache.encode
-  have blank (s : Str) : core.str.Str.is_empty s = .ok (decide (s.bytes.val = [])) := textIsEmpty s
-  simp only [blank, bind_ok]
-  by_cases a : i.service.bytes.val = []
-  · simp only [a, decide_true, ite_true]; exact ⟨_, rfl, fun h => h.1 a⟩
-  by_cases b : i.etag.bytes.val = []
-  · simp only [a, b, decide_true, decide_false, ite_true, Bool.false_eq_true, ite_false]; exact ⟨_, rfl, fun h => h.2.1 b⟩
-  by_cases c : i.principal.bytes.val = []
-  · simp only [a, b, c, decide_true, decide_false, ite_true, Bool.false_eq_true, ite_false]; exact ⟨_, rfl, fun h => h.2.2.1 c⟩
-  by_cases d : i.claims.bytes.val = []
-  · simp only [a, b, c, d, decide_true, decide_false, ite_true, Bool.false_eq_true, ite_false]; exact ⟨_, rfl, fun h => h.2.2.2 d⟩
-  have present : Present i := ⟨a, b, c, d⟩
-  simp only [Inputs.text, List.length_append, List.length_cons] at room
-  obtain ⟨k1, _, r1, rfl, l1⟩ := push_number (Str.ofBytes [112, 114, 111, 111, 102, 47, 49, 58]) i.publication
-    (by show Opening.length + _ < _; omega)
-  have l1 : k1.bytes.val = Opening ++ DecimalBytesSpec i.publication.val := (l1 k1).mpr rfl
-  obtain ⟨k2, r2, l2⟩ := Text.append k1 (Str.ofBytes [58]) (by rw [l1, List.length_append]; show _ + 1 < _; omega)
-  have l2 : k2.bytes.val = Opening ++ DecimalBytesSpec i.publication.val ++ [Colon] := by rw [l2, l1]; rfl
-  obtain ⟨k3, r3, l3⟩ := component_exact k2 i.service (by simp only [l2, List.length_append, List.length_singleton]; omega)
-  obtain ⟨k4, r4, l4⟩ := component_exact k3 i.etag (by simp only [l3, l2, List.length_append, List.length_singleton]; omega)
-  obtain ⟨token, _, rt, rfl, lt⟩ := revision_to_token i.revision
-    (by have : (TokenBytes i.revision).length ≤ (Part (TokenBytes i.revision)).length := by simp [Part]; omega
-        omega)
-  have lt : (token : Str).bytes.val = TokenBytes i.revision := (lt token).mpr rfl
-  obtain ⟨k5, r5, l5⟩ := component_exact k4 token (by simp only [lt, l4, l3, l2, List.length_append, List.length_singleton]; omega)
-  obtain ⟨k6, r6, l6⟩ := component_exact k5 i.principal
-    (by simp only [lt, l5, l4, l3, l2, List.length_append, List.length_singleton]; omega)
-  obtain ⟨k7, r7, l7⟩ := component_exact k6 i.claims
-    (by simp only [lt, l6, l5, l4, l3, l2, List.length_append, List.length_singleton]; omega)
-  obtain ⟨k8, r8, l8⟩ := component_exact k7 i.anchor.path
-    (by simp only [lt, l7, l6, l5, l4, l3, l2, List.length_append, List.length_singleton]; omega)
-  have last (tag : Str) (e : tag.bytes.val = ProfileText i.profile) :
-      ∃ key, alloc.string.String.push_str k8 tag = .ok key ∧ key.bytes.val = i.text := by
-    obtain ⟨k9, r9, l9⟩ := Text.append k8 tag
-      (by simp only [e, l8, lt, l7, l6, l5, l4, l3, l2, List.length_append, List.length_singleton]; omega)
-    refine ⟨k9, r9, ?_⟩
-    simp only [l9, e, l8, lt, l7, l6, l5, l4, l3, l2, Inputs.text, List.append_assoc, List.cons_append, List.nil_append]
-  have view : freshness.SnapshotToken.as_str token = .ok (token : Str) := rfl
-  have spelled : name.Name.as_str i.anchor = .ok i.anchor.path := rfl
-  simp only [a, b, c, d, decide_false, Bool.false_eq_true, ite_false, alloc.string.String.from_str, r1, r2, r3, r4, rt, view,
-    r5, r6, r7, spelled, r8, bind_ok]
-  cases p : i.profile with
-  | GrantShaped =>
-    obtain ⟨key, run, e⟩ := last (Str.ofBytes [103, 114, 97, 110, 116]) (by rw [p]; rfl)
-    simp only [run, bind_ok]; exact ⟨_, rfl, present, e⟩
-  | ScopedClaims =>
-    obtain ⟨key, run, e⟩ := last (Str.ofBytes [115, 99, 111, 112, 101, 100]) (by rw [p]; rfl)
-    simp only [run, bind_ok]; exact ⟨_, rfl, present, e⟩
+theorem query_with_proofs_drawn {f s caller revision pin q snapshot aliases} {reuse : server.cache.Reuse}
+    (puts : Puts f s caller revision pin q snapshot aliases reuse.claims_digest)
+    (speaks : ∀ basis : Str, basis.bytes.val = Spelled (Resting s pin.authority q snapshot reuse.claims_digest) →
+      Speaks s pin.authority q basis reuse.proofs.val) :
+    ∃ out basis, server.cache.Pin.query_with_proofs pin q snapshot aliases reuse = .ok out ∧
+      basis.bytes.val = Spelled (Resting s pin.authority q snapshot reuse.claims_digest) ∧
+      Drawn s pin.authority q snapshot aliases basis reuse.proofs.val reuse.now out := by
+  obtain ⟨basis, rb, spelled⟩ := basis_exact s pin.authority (Negotiated s.store.projection q.maximum) snapshot reuse.claims_digest
+    puts.live
+  obtain ⟨out, run, law⟩ := drawn_exact s pin.authority q snapshot aliases basis reuse.proofs reuse.now puts.serving
+    (pinned_usable puts.serving puts.held puts.pinned) puts.asked puts.targets (speaks basis spelled)
+  refine ⟨out, basis, ?_, spelled, law⟩
+  have same := (pinned_fields puts.pinned).2.1
+  unfold server.cache.Pin.query_with_proofs
+  rw [same, profile_exact, bind_ok, rb, bind_ok]
+  exact run
 
-/-! ## Which proof a request is asking for -/
+/-- An answer is one context per pool, whatever proofs it used. -/
+theorem answered {catalog rules q snapshot etag subject aliases mode boundaries r}
+    (h : Answers catalog rules q snapshot etag subject aliases mode boundaries (.Ok r)) :
+    ∃ budget pools, Budget mode = some budget ∧ Resolves catalog aliases q.anchors.val (.Ok pools) ∧
+      Listed catalog rules boundaries (Negotiated mode q.maximum) budget pools.val r.contexts.val r.key_sets.val := by
+  rcases h with ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, ⟨_, _, bad⟩ | ⟨_, _, _, _, h⟩⟩⟩
+  · cases bad
+  · cases bad
+  · cases bad
+  revert h
+  cases Budget mode with
+  | none => intro h; cases h
+  | some budget => rintro ⟨pools, resolved, _, _, _, listed⟩; exact ⟨budget, pools, rfl, resolved, listed⟩
 
-def Wanted (pin : server.Pin) (q : context.Query) (deps : server.cache.Dependencies) (anchor : name.Name) : Inputs :=
-  ⟨q.service, pin.server.descriptor_etag, deps.revision, pin.authority.principal, deps.claims_digest, anchor,
-    Negotiated pin.server.store.projection q.maximum, pin.server.store.revision⟩
+private theorem matched {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β} (h : List.Forall₂ R xs ys) {y : β} (m : y ∈ ys) :
+    ∃ x ∈ xs, R x y := by
+  induction h with
+  | nil => exact absurd m List.not_mem_nil
+  | cons r _ ih =>
+    rcases List.mem_cons.mp m with rfl | m
+    · exact ⟨_, List.mem_cons_self, r⟩
+    · obtain ⟨x, mx, h⟩ := ih m
+      exact ⟨x, List.mem_cons_of_mem _ mx, h⟩
 
-/-- One canonical anchor and no notices, or no lookup at all. -/
-def Delivers (pin : server.Pin) (q : context.Query) (aliases : Slice alias.Alias) (deps : server.cache.Dependencies)
-    (out : Delivered) : Prop :=
-  let catalog := pin.server.store.catalog
-  (Budget pin.server.store.projection = none ∧ out = .Err .Disabled) ∨
-  Budget pin.server.store.projection ≠ none ∧ (
-    (¬ Asked catalog q aliases ∧ out = .Err .InvalidQuery) ∨
-    Asked catalog q aliases ∧ (
-      (¬ Alias.ValidForCatalog catalog aliases.val ∧ out = .Err .Fault) ∨
-      Alias.ValidForCatalog catalog aliases.val ∧
-        match out with
-        | .Err e => Resolves catalog aliases q.anchors.val (.Err e)
-        | .Ok hit => ∃ pools, Resolves catalog aliases q.anchors.val (.Ok pools) ∧
-          match hit with
-          | some (key, requested) => pin.authority.alerts.val = [] ∧ ∃ anchor, pools.val = [(anchor, requested)] ∧
-              Present (Wanted pin q deps anchor) ∧ key.bytes.val = (Wanted pin q deps anchor).text
-          | none => pin.authority.alerts.val ≠ [] ∨ ∀ anchor requested, pools.val = [(anchor, requested)] →
-              ¬ Present (Wanted pin q deps anchor)))
+/-- What one reply lends, and that it is true. -/
+theorem reply_lends {s a q snapshot aliases basis proofs now} {o : server.QueryOutput} {ps}
+    (asked : Presentable s a.rules.val.length q) (drawn : Drawn s a q snapshot aliases basis proofs now (.Ok o))
+    (small : o.response.key_sets.val.length < 2 ^ 31) (lends : server.cache.QueryOutput.shared_proofs o = .ok ps) :
+    ∀ p ∈ ps.val, basis.bytes.val ≠ [] ∧ p.basis = basis ∧ ∃ budget, Budget s.store.projection = some budget ∧
+      Truthful s.store.catalog a.rules.val (Limits s) (Negotiated s.store.projection q.maximum) budget p := by
+  obtain ⟨⟨own, _, law, _, placed⟩, _, eb, _⟩ := drawn
+  obtain ⟨budget, pools, mode, resolved, listed⟩ := answered law
+  have listed : Listed s.store.catalog a.rules.val (Limits s) (Negotiated s.store.projection q.maximum) budget pools.val
+      o.response.contexts.val o.response.key_sets.val := listed
+  have whole : Whole o := by
+    refine ⟨fun i m => ?_, listed.table, fun c m g mg => ?_, fun c m => ?_⟩
+    · obtain ⟨_, here, _⟩ := (placed.2 i).mp m
+      simpa using (List.getElem?_eq_some_iff.mp here).1
+    · obtain ⟨_, _, d, _⟩ := matched listed.each m
+      obtain ⟨x, mx, e, _⟩ := d.keys g mg
+      exact ⟨x, mx, e⟩
+    · have few := listed.few c m
+      have one : 1 ≤ q.anchors.val.length := by
+        obtain ⟨_, _, count, _⟩ := id resolved
+        have := listed.each.length_eq
+        have := List.length_pos_of_mem m
+        omega
+      have wide := asked.room
+      have := Nat.mul_le_mul_right (s.store.catalog.keys.val.length * (a.rules.val.length + 1)) one
+      omega
+  intro p m
+  obtain ⟨out, run, given⟩ := shared_proofs_exact o whole
+  cases lends.symm.trans run
+  split at given
+  next none_ => rw [given] at m; exact absurd m List.not_mem_nil
+  next some_ =>
+    obtain ⟨c, mc, h⟩ := matched given m
+    obtain ⟨_, _, _, each, _⟩ := id resolved
+    exact ⟨eb ▸ some_, h.basis.trans eb, budget, mode, ProofBasis.Listed.lends listed (fun g m => (each g m).1) small mc h⟩
 
-theorem delivery_exact (pin : server.Pin) (q : context.Query) (aliases : Slice alias.Alias)
-    (deps : server.cache.Dependencies) (anchors : ∀ n ∈ q.anchors.val, Canonical n) (targets : Targets (.Verified aliases))
-    (room : ∀ n, Canonical n → (Wanted pin q deps n).text.length < UScalarTy.Usize.size) :
-    ∃ out, server.cache.Pin.delivery pin q aliases deps = .ok out ∧ Delivers pin q aliases deps out := by
-  let catalog := pin.server.store.catalog
-  by_cases off : pin.server.store.projection = .Declarations
-  · refine ⟨.Err .Disabled, by unfold server.cache.Pin.delivery; rw [off], .inl ⟨by rw [off]; rfl, rfl⟩⟩
-  have on : Budget pin.server.store.projection ≠ none := by
-    revert off; cases pin.server.store.projection <;> simp [Budget]
-  have prof : context.Projection.profile pin.server.store.projection q.maximum =
-      .ok (Negotiated pin.server.store.projection q.maximum) := by
-    cases pin.server.store.projection with
-    | Declarations | Direct => rfl
-    | Indexed m b => cases m <;> cases q.maximum <;> rfl
-  obtain ⟨admitted, rq, lq⟩ := validate_query_exact catalog q aliases anchors targets
-  obtain ⟨good, rg, lg⟩ := Alias.valid_for_catalog_iff catalog aliases
-  obtain ⟨pools, lp⟩ : ∃ r, Asked catalog q aliases → context.resolve_anchors catalog q.anchors aliases = .ok r ∧
-      Resolves catalog aliases q.anchors.val r := by
-    by_cases asked : Asked catalog q aliases
-    · obtain ⟨r, h⟩ := resolve_anchors_exact catalog q.anchors aliases anchors targets
-        (by have : 1026 < UScalarTy.Usize.size := by decide
-            have := asked.2.2.1
-            omega)
-      exact ⟨r, fun _ => h⟩
-    · exact ⟨.Err .Fault, fun h => absurd h asked⟩
-  have run : ∃ out, (do
-      let r ← context.validate_query catalog q aliases
+/-! ## Any cache of lent proofs -/
+
+/-- **What is lent stays true** for every later query that rests on the same inputs. -/
+theorem lent_speaks {f : Fleet} (one : f.Coherent) {p} (lent : Lent f p) :
+    ∀ {t caller revision pin q snapshot aliases claims} (_ : Puts f t caller revision pin q snapshot aliases claims) {basis : Str},
+      basis.bytes.val = Spelled (Resting t pin.authority q snapshot claims) → p.basis = basis → basis.bytes.val ≠ [] →
+      ∀ budget, Budget t.store.projection = some budget →
+        Truthful t.store.catalog pin.authority.rules.val (Limits t) (Negotiated t.store.projection q.maximum) budget p := by
+  induction lent with
+  | @reply s caller revision pin q snapshot aliases reuse o ps p puts _ answered small lends mem ih =>
+    intro t caller' revision' pin' q' snapshot' aliases' claims' here basis' spelled' same some_ budget' mode'
+    obtain ⟨out, basis, run, spelled, drawn⟩ := query_with_proofs_drawn puts fun basis spelled budget mode some_ p m same =>
+      ih p m puts spelled same some_ budget mode
+    cases answered.symm.trans run
+    obtain ⟨_, eb, budget, mode, truth⟩ := reply_lends puts.asked drawn small lends p mem
+    have eq : basis = basis' := eb.symm.trans same
+    subst eq
+    obtain ⟨i, hi, ei⟩ := spelled_some (spelled ▸ some_)
+    obtain ⟨j, hj, ej⟩ := spelled_some (spelled' ▸ some_)
+    have text : i.text = j.text := by rw [← ei, ← ej, ← spelled, ← spelled']
+    obtain ⟨_, _, _, di, _⟩ := resting hi
+    obtain ⟨_, _, _, dj, _⟩ := resting hj
+    obtain ⟨rfl, _⟩ := Inputs.text_inj (x := []) (y := []) (by rw [text]) (puts.dated _ di) (here.dated _ dj) (Inputs.room (puts.live i hi))
+      (one.resting_apart puts here hi hj)
+    obtain ⟨store, rules, shape⟩ := same_rules one puts here hi hj
+    have limits : Limits s = Limits t := by unfold Limits; rw [store]
+    rw [store, mode'] at mode
+    cases mode
+    rw [← shape, ← rules, ← limits, ← store]
+    exact truth
+
+/-- **The answer to a query that hands back lent proofs.** A refusal is the one a fresh projection gives. An answer is
+    one a fresh projection could give for the snapshot, except that it lives no longer than each proof it uses. -/
+theorem shared_exact {f : Fleet} (one : f.Coherent) {s caller revision pin q snapshot aliases} {reuse : server.cache.Reuse}
+    (puts : Puts f s caller revision pin q snapshot aliases reuse.claims_digest) (kept : ∀ p ∈ reuse.proofs.val, Lent f p) :
+    ∃ out basis, server.cache.Pin.query_with_proofs pin q snapshot aliases reuse = .ok out ∧
+      basis.bytes.val = Spelled (Resting s pin.authority q snapshot reuse.claims_digest) ∧
+      Drawn s pin.authority q snapshot aliases basis reuse.proofs.val reuse.now out :=
+  query_with_proofs_drawn puts fun _ spelled budget mode some_ p m same => lent_speaks one (kept p m) puts spelled same some_ budget mode
+
+/-- Read as a projection: the reply's own deadline stands in for both of the snapshot's. -/
+theorem Drawn.projects {s a q snapshot aliases basis proofs now} {o : server.QueryOutput}
+    (h : Drawn s a q snapshot aliases basis proofs now (.Ok o)) :
+    Projects s a q {snapshot with proof_expiry := o.response.stamp.expires, session_expiry := o.response.stamp.expires} aliases o.response := by
+  obtain ⟨⟨own, _, law, _⟩, _⟩ := h
+  rcases law with ⟨_, bad⟩ | ⟨asked, ⟨_, bad⟩ | ⟨valid, ⟨_, _, bad⟩ | ⟨token, expires, wire, _, law⟩⟩⟩
+  · cases bad
+  · cases bad
+  · cases bad
+  refine .inr ⟨asked, .inr ⟨valid, .inr ⟨token, o.response.stamp.expires, wire, ?_, ?_⟩⟩⟩
+  · by_cases h : AuthzProof.Freshness.EarlierInstant o.response.stamp.expires o.response.stamp.expires
+    · exact .inl ⟨h, rfl⟩
+    · exact .inr ⟨h, rfl⟩
+  · revert law
+    cases Budget s.store.projection with
+    | none => intro h; cases h
+    | some budget =>
+      rintro ⟨pools, resolved, stamp, rest⟩
+      refine ⟨pools, resolved, ?_, rest⟩
+      have stamp : ({o.response.stamp with expires := own} : context.Stamp) = _ := stamp
+      simp only [context.Stamp.mk.injEq] at stamp
+      obtain ⟨a, b, c, d, _⟩ := stamp
+      cases e : o.response.stamp
+      rw [e] at a b c d
+      simp_all
+
+/-! ## Where the host keeps them -/
+
+/-- The anchors a reply to this query has contexts for, or none if it has no answer. -/
+def Meets (s : server.Server) (q : context.Query) (aliases : Slice alias.Alias) (pools : List Pool) : Prop :=
+  let answered (v : alloc.vec.Vec Pool) := Budget s.store.projection ≠ none ∧ Asked s.store.catalog q aliases ∧
+    Alias.ValidForCatalog s.store.catalog aliases.val ∧ Resolves s.store.catalog aliases q.anchors.val (.Ok v)
+  (∃ v, answered v ∧ pools = v.val) ∨ (∀ v, ¬ answered v) ∧ pools = []
+
+theorem anchors_exact (s : server.Server) (q : context.Query) (aliases : Slice alias.Alias) (anchors : ∀ n ∈ q.anchors.val, Canonical n)
+    (targets : Targets (.Verified aliases)) :
+    ∃ out, context.anchors s.store.catalog q aliases s.store.projection = .ok out ∧
+      Meets s q aliases (match out with | .Ok v => v.val | .Err _ => []) := by
+  obtain ⟨admitted, rq, lq⟩ := validate_query_exact s.store.catalog q aliases anchors targets
+  obtain ⟨good, rg, lg⟩ := Alias.valid_for_catalog_iff s.store.catalog aliases
+  have tail (on : Budget s.store.projection ≠ none) : ∃ out, (do
+      let r ← context.validate_query s.store.catalog q aliases
       let cf ← core.result.Result.Insts.CoreOpsTry.branch r
       match cf with
-      | core.ops.control_flow.ControlFlow.Continue val =>
-        let b ← alias.Aliases.valid_for_catalog (alias.Aliases.Verified aliases) catalog
-        if b then
-          let r1 ← context.resolve_anchors catalog q.anchors aliases
-          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-          match cf1 with
-          | core.ops.control_flow.ControlFlow.Continue val1 =>
-            if alloc.vec.Vec.len val1 != (⟨1, by decide⟩ : Std.Usize) then Result.ok (core.result.Result.Ok none)
-            else
-              let b1 ← alloc.vec.Vec.is_empty pin.authority.alerts
-              if b1 then
-                let (n, v) ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Pool) val1 (⟨0, by decide⟩ : Std.Usize)
-                let o ← server.cache.encode val pin.server.descriptor_etag pin.authority.principal n
-                  (Negotiated pin.server.store.projection q.maximum) pin.server.store.revision deps
-                match o with
-                | none => Result.ok (core.result.Result.Ok none)
-                | some key =>
-                  let v1 ← alloc.vec.CloneVec.clone name.Name.Insts.CoreCloneClone v
-                  Result.ok (core.result.Result.Ok (some (key, v1)))
-              else Result.ok (core.result.Result.Ok none)
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual (Option (Str × alloc.vec.Vec name.Name))
-              (core.convert.FromSame context.ContextError) residual
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let b1 ← alias.Aliases.valid_for_catalog (alias.Aliases.Verified aliases) s.store.catalog
+        if b1 then context.resolve_anchors s.store.catalog (alloc.vec.Vec.deref q.anchors) aliases
         else Result.ok (core.result.Result.Err context.ContextError.Fault)
       | core.ops.control_flow.ControlFlow.Break residual =>
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual (Option (Str × alloc.vec.Vec name.Name))
-          (core.convert.FromSame context.ContextError) residual) = Result.ok out ∧ Delivers pin q aliases deps out := by
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual (alloc.vec.Vec Pool)
+          (core.convert.FromSame context.ContextError) residual) = Result.ok out ∧
+      Meets s q aliases (match out with | .Ok v => v.val | .Err _ => []) := by
     simp only [rq, bind_ok]
     cases admitted with
     | Err e =>
       obtain ⟨rfl, no⟩ := lq
       simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok,
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, core.convert.FromSame]
-      exact ⟨_, rfl, .inr ⟨on, .inl ⟨no, rfl⟩⟩⟩
+      exact ⟨_, rfl, .inr ⟨fun v h => no h.2.1, rfl⟩⟩
     | Ok service =>
       obtain ⟨a, rfl, b, few, d⟩ := lq
-      have asked : Asked catalog q aliases := ⟨a, b, few, d⟩
-      obtain ⟨rp, lp⟩ := lp asked
+      have asked : Asked s.store.catalog q aliases := ⟨a, b, few, d⟩
       simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok, rg]
       cases good with
-      | false => exact ⟨_, rfl, .inr ⟨on, .inr ⟨asked, .inl ⟨fun h => (nomatch lg.mpr h), rfl⟩⟩⟩⟩
+      | false => exact ⟨_, rfl, .inr ⟨fun v h => absurd (lg.mpr h.2.2.1) Bool.false_ne_true, rfl⟩⟩
       | true =>
-        have wrap {out} (h) : Delivers pin q aliases deps out := .inr ⟨on, .inr ⟨asked, .inr ⟨lg.mp rfl, h⟩⟩⟩
-        simp only [ite_true, rp, bind_ok]
+        obtain ⟨pools, rp, lp⟩ := resolve_anchors_exact s.store.catalog q.anchors aliases anchors targets
+          (by have : 1026 < UScalarTy.Usize.size := by decide
+              omega)
+        simp only [ite_true, alloc.vec.Vec.deref_eq, rp]
+        refine ⟨_, rfl, ?_⟩
         cases pools with
+        | Ok v => exact .inl ⟨v, ⟨on, asked, lg.mp rfl, lp⟩, rfl⟩
         | Err e =>
-          simp only [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, core.convert.FromSame, bind_ok]
-          exact ⟨_, rfl, wrap lp⟩
-        | Ok pools =>
-          simp only [bind_ok]
-          by_cases one : pools.val.length = 1
-          case neg =>
-            have : (alloc.vec.Vec.len pools != (⟨1, by decide⟩ : Std.Usize)) = true := by
-              simp only [bne_iff_ne, ne_eq]
-              intro e; exact one (by rw [← alloc.vec.Vec.len_val, e])
-            simp only [this, ite_true]
-            exact ⟨_, rfl, wrap ⟨pools, lp, .inr fun _ _ e => absurd (by rw [e]; rfl) one⟩⟩
-          obtain ⟨g, eg⟩ := List.length_eq_one_iff.mp one
-          obtain ⟨anchor, requested⟩ := g
-          have : (alloc.vec.Vec.len pools != (⟨1, by decide⟩ : Std.Usize)) = false := by
-            simp only [bne_eq_false_iff_eq]
-            exact UScalar.val_inj (by rw [alloc.vec.Vec.len_val, one])
-          have quiet : alloc.vec.Vec.is_empty pin.authority.alerts = .ok (decide (pin.authority.alerts.val = [])) :=
-            SchemaRules.empty_known _
-          simp only [this, Bool.false_eq_true, ite_false, quiet, bind_ok]
-          by_cases still : pin.authority.alerts.val = []
-          case neg =>
-            simp only [still, decide_false, Bool.false_eq_true, ite_false]
-            exact ⟨_, rfl, wrap ⟨pools, lp, .inl still⟩⟩
-          have ca : Canonical anchor := (lp.2.2.2.1 (anchor, requested) (by rw [eg]; simp)).1
-          have at0 := ProjectionMerge.known (v := pools) (i := ⟨0, by decide⟩) (x := (anchor, requested)) (by rw [eg]; rfl)
-          obtain ⟨key, rk, lk⟩ := encode_exact (Wanted pin q deps anchor) (room anchor ca)
-          simp only [Wanted] at rk
-          have copy : alloc.vec.CloneVec.clone name.Name.Insts.CoreCloneClone requested = .ok requested := copy_names requested
-          simp only [still, decide_true, ite_true, at0, bind_ok, rk]
-          cases key with
-          | none =>
-            refine ⟨_, rfl, wrap ⟨pools, lp, .inr fun n v e => ?_⟩⟩
-            rw [eg] at e
-            cases e; exact lk
-          | some key =>
-            simp only [copy, bind_ok]
-            exact ⟨_, rfl, wrap ⟨pools, lp, still, anchor, eg, lk⟩⟩
-  obtain ⟨out, run, law⟩ := run
-  refine ⟨out, ?_, law⟩
-  rw [← run]
-  unfold server.cache.Pin.delivery
-  cases mode : pin.server.store.projection with
-  | Declarations => exact absurd mode off
-  | Direct | Indexed _ _ =>
-    rw [mode] at prof
-    simp only [prof, alloc.string.String.deref, alloc.string.String.as_str, alloc.vec.Vec.deref_eq, store.Store.impl.revision, bind_ok]
-    rfl
+          obtain ⟨_, n, m, bad⟩ := lp
+          exact .inr ⟨fun v h => h.2.2.2.1 n m bad, rfl⟩
+  unfold context.anchors
+  cases mode : s.store.projection with
+  | Declarations => exact ⟨_, rfl, .inr ⟨fun v h => h.1 (by rw [mode]; rfl), rfl⟩⟩
+  | Direct | Indexed _ _ => exact tail (by rw [mode]; simp [Budget])
 
-/-! ## What an answer lends -/
-
-/-- The inputs an answer was computed from, as the answer itself records them. -/
-def Recorded (o : server.QueryOutput) (deps : server.cache.Dependencies) (anchor : name.Name) : Inputs :=
-  ⟨o.response.stamp.service, o.response.stamp.descriptor_etag, deps.revision, o.principal, deps.claims_digest, anchor,
-    o.response.profile, o.publication⟩
-
-/-- Only a quiet, complete answer for one context is lent, and without the spelling
-    it was asked under, its token, its subject or its session's deadline. -/
-def Lends (o : server.QueryOutput) (deps : server.cache.Dependencies) : Option server.cache.SharedProof → Prop
-  | some p => o.alerts.val = [] ∧ ∃ c, o.response.contexts.val = [c] ∧ c.descendants_omitted = false ∧
-      Present (Recorded o deps c.anchor) ∧ p.key.bytes.val = (Recorded o deps c.anchor).text ∧
-      p.profile = o.response.profile ∧ p.key_sets = o.response.key_sets ∧ p.proof_expiry = o.proof_expiry ∧
-      p.contexts.val = [{c with requested_anchors := alloc.vec.Vec.new _}]
-  | none => ¬ (o.alerts.val = [] ∧ ∃ c, o.response.contexts.val = [c] ∧ c.descendants_omitted = false ∧
-      Present (Recorded o deps c.anchor))
-
-theorem shared_proof_exact (o : server.QueryOutput) (deps : server.cache.Dependencies)
-    (room : ∀ c ∈ o.response.contexts.val, (Recorded o deps c.anchor).text.length < UScalarTy.Usize.size) :
-    ∃ p, server.cache.QueryOutput.shared_proof o deps = .ok p ∧ Lends o deps p := by
-  unfold server.cache.QueryOutput.shared_proof
-  have quiet : alloc.vec.Vec.is_empty o.alerts = .ok (decide (o.alerts.val = [])) := SchemaRules.empty_known _
-  simp only [quiet, bind_ok]
-  by_cases still : o.alerts.val = []
-  case neg =>
-    simp only [still, decide_false, Bool.false_eq_true, ite_false]
-    exact ⟨_, rfl, fun h => still h.1⟩
-  by_cases one : o.response.contexts.val.length = 1
-  case neg =>
-    have : (alloc.vec.Vec.len o.response.contexts != (⟨1, by decide⟩ : Std.Usize)) = true := by
-      simp only [bne_iff_ne, ne_eq]
-      intro e; exact one (by rw [← alloc.vec.Vec.len_val, e])
-    simp only [still, decide_true, ite_true, this]
-    exact ⟨_, rfl, fun ⟨_, c, e, _⟩ => one (by rw [e]; rfl)⟩
-  obtain ⟨c, ec⟩ := List.length_eq_one_iff.mp one
-  have : (alloc.vec.Vec.len o.response.contexts != (⟨1, by decide⟩ : Std.Usize)) = false := by
-    simp only [bne_eq_false_iff_eq]
-    exact UScalar.val_inj (by rw [alloc.vec.Vec.len_val, one])
-  have at0 := ProjectionMerge.known (v := o.response.contexts) (i := ⟨0, by decide⟩) (x := c) (by rw [ec]; rfl)
-  simp only [still, decide_true, ite_true, this, Bool.false_eq_true, ite_false, at0, bind_ok]
-  cases whole : c.descendants_omitted with
-  | true =>
-    simp only [ite_true]
-    refine ⟨_, rfl, fun ⟨_, c', e, h, _⟩ => ?_⟩
-    rw [ec] at e; cases e; rw [whole] at h; cases h
-  | false =>
-    obtain ⟨key, rk, lk⟩ := encode_exact (Recorded o deps c.anchor) (room c (by rw [ec]; simp))
-    simp only [Recorded] at rk
-    simp only [Bool.false_eq_true, ite_false, alloc.string.String.deref, alloc.string.String.as_str, bind_ok, rk]
-    cases key with
+/-- **One key for each context of the reply, in order.** There are none when nothing can be reused, or when the
+    query has no answer. -/
+theorem cache_keys_exact {f s caller revision pin q snapshot aliases claims}
+    (puts : Puts f s caller revision pin q snapshot aliases claims)
+    (live : ∀ i, Resting s pin.authority q snapshot claims = some i → ∀ pools, Meets s q aliases pools → ∀ g ∈ pools,
+      Storage.Addressable 1 (i.bytes + g.1.path.bytes.val.length)) :
+    ∃ keys pools, server.cache.Pin.cache_keys pin q snapshot aliases claims = .ok keys ∧ Meets s q aliases pools ∧
+      keys.val.map (·.bytes.val) = match Resting s pin.authority q snapshot claims with
+        | none => []
+        | some i => pools.map fun g => KeyText i.text g.1 := by
+  obtain ⟨found, ra, lands⟩ := anchors_exact s q aliases puts.asked.anchors puts.targets
+  have same := (pinned_fields puts.pinned).2.1
+  unfold server.cache.Pin.cache_keys
+  rw [same, ra, bind_ok]
+  cases found with
+  | Err e => exact ⟨_, _, rfl, lands, by split <;> rfl⟩
+  | Ok pools =>
+    obtain ⟨basis, rb, spelled⟩ := basis_exact s pin.authority (Negotiated s.store.projection q.maximum) snapshot claims
+      puts.live
+    simp only [profile_exact, rb, textIsEmpty, bind_ok]
+    cases h : Resting s pin.authority q snapshot claims with
     | none =>
-      refine ⟨_, rfl, fun ⟨_, c', e, _, h⟩ => ?_⟩
-      rw [ec] at e; cases e; exact lk h
-    | some key =>
-      obtain ⟨⟨w, back⟩, rb, eb, sb⟩ := total (vec_index_mut_spec o.response.contexts ⟨0, by decide⟩) (by rw [one]; decide)
-      have : w = c := by have h : o.response.contexts.val[0]? = some w := eb; rw [ec] at h; exact (Option.some.inj h).symm
-      subst this
-      have contexts : alloc.vec.CloneVec.clone context.Context.Insts.CoreCloneClone o.response.contexts = .ok o.response.contexts :=
-        copy_contexts _
-      have sets : alloc.vec.CloneVec.clone context.KeySet.Insts.CoreCloneClone o.response.key_sets = .ok o.response.key_sets :=
-        copy_keys _
-      simp only [contexts, rb, sets, bind_ok]
-      refine ⟨_, rfl, still, w, ec, whole, lk.1, lk.2, rfl, rfl, rfl, ?_⟩
-      show (back _).val = _
-      rw [sb, ec]; rfl
+      have blank : basis.bytes.val = [] := by rw [spelled]; unfold Resting at h; rw [h]; rfl
+      simp only [blank, decide_true, ite_true]
+      exact ⟨_, _, rfl, lands, rfl⟩
+    | some i =>
+      have text : basis.bytes.val = i.text := by rw [spelled]; unfold Resting at h; rw [h]; rfl
+      have some_ : basis.bytes.val ≠ [] := text ▸ i.text_some
+      simp only [some_, decide_false, Bool.false_eq_true, ite_false, alloc.vec.Vec.deref_eq]
+      obtain ⟨keys, rk, written⟩ := entry_keys_exact basis pools fun g m => by
+        have b := (live i h _ lands g m).count
+        have a := i.text_length (i.fits (by omega))
+        have c := SessionSpelling.part_length g.1.path
+        have cap : 309 + Storage.userEnd < UScalarTy.Usize.size := by decide
+        rw [text, KeyText, List.length_append]; omega
+      exact ⟨keys, _, rk, lands, by rw [written, text]⟩
 
-/-! ## A hit answers as a fresh projection would -/
+/-- A lent proof is filed under the basis of a reply that these servers gave. -/
+theorem lent_basis {f : Fleet} (one : f.Coherent) {p} (lent : Lent f p) :
+    Canonical p.anchor ∧ ∃ i : Inputs, p.basis.bytes.val = i.text ∧ Sound i.revision ∧ i.text.length < UScalarTy.Usize.size ∧
+      ∃ caller, f.callers caller ∧ i.session.bytes.val = SessionSpelling.SessionText caller := by
+  cases lent with
+  | @reply s caller revision pin q snapshot aliases reuse o ps _ puts kept answered small lends mem =>
+    obtain ⟨out, basis, run, spelled, drawn⟩ := shared_exact one puts kept
+    cases answered.symm.trans run
+    obtain ⟨some_, eb, _, _, truth⟩ := reply_lends puts.asked drawn small lends p mem
+    obtain ⟨i, hi, ei⟩ := spelled_some (spelled ▸ some_)
+    refine ⟨truth.name, i, by rw [eb, spelled, ei], puts.dated _ (resting hi).2.2.2.1, Inputs.room (puts.live i hi), caller, puts.known, ?_⟩
+    rw [(resting hi).2.2.2.2]
+    exact pinned_session puts.pinned
 
-/-- What the host's revision and claims digest promise: under equal dependencies
-    the two pins hold the same declarations, rules, boundaries and strategy. -/
-def Promised (origin pin : server.Pin) (deps later : server.cache.Dependencies) : Prop :=
-  deps.revision = later.revision → deps.claims_digest = later.claims_digest →
-  origin.authority.principal = pin.authority.principal → origin.server.descriptor_etag = pin.server.descriptor_etag →
-  origin.server.store.revision = pin.server.store.revision →
-  origin.server.store.catalog = pin.server.store.catalog ∧ origin.authority.rules = pin.authority.rules ∧
-    Limits origin.server = Limits pin.server ∧ origin.server.store.projection = pin.server.store.projection
+/-- **Two lent proofs share a storage key only when they have the same basis and anchor.** -/
+theorem keys_apart {f : Fleet} (one : f.Coherent) {a b} (la : Lent f a) (lb : Lent f b)
+    (same : KeyText a.basis.bytes.val a.anchor = KeyText b.basis.bytes.val b.anchor) : a.basis = b.basis ∧ a.anchor = b.anchor := by
+  obtain ⟨ca, i, ei, si, ri, x, hx, ex⟩ := lent_basis one la
+  obtain ⟨cb, j, ej, sj, _, y, hy, ey⟩ := lent_basis one lb
+  rw [ei, ej] at same
+  obtain ⟨rfl, anchor⟩ := key_tells same si sj ri (fun h => by rw [ex, ey] at h ⊢; exact one.sessions x y hx hy h) ca cb
+  exact ⟨SessionSpelling.str (ei.trans ej.symm), anchor⟩
 
-private theorem relabel {catalog rules boundaries anchor profile budget sets} {c : context.Context}
-    (d : Described catalog rules boundaries anchor profile budget sets c) (requested : alloc.vec.Vec name.Name) :
-    Described catalog rules boundaries anchor profile budget sets {c with requested_anchors := requested} :=
-  ⟨d.here, d.omitted, d.once, d.keys, d.all⟩
-
-/-- What reusing a proof returns. The shared answer needs an equal key and a live deadline, and then says what a
-    projection made now would say. Every other lookup misses or reports why. -/
-def Restamped (pin : server.Pin) (proof : server.cache.SharedProof) (q : context.Query) (aliases : Slice alias.Alias)
-    (snapshot : context.Snapshot) (later : server.cache.Dependencies) (now : freshness.Timestamp) :
-    core.result.Result (Option context.Response) server.QueryError → Prop
-  | .Err e => e.alerts = pin.authority.alerts ∧
-      (Delivers pin q aliases later (.Err e.kind) ∨ ∃ key requested expires, Delivers pin q aliases later (.Ok (some (key, requested))) ∧
-        RestampDeadline proof snapshot expires ∧ key = proof.key ∧ EarlierInstant now expires ∧ WireToken snapshot q (.Err e.kind))
-  | .Ok none => Delivers pin q aliases later (.Ok none) ∨ ∃ key requested expires,
-      Delivers pin q aliases later (.Ok (some (key, requested))) ∧ RestampDeadline proof snapshot expires ∧
-      ¬ (key = proof.key ∧ EarlierInstant now expires)
-  | .Ok (some r) => (∃ requested, Delivers pin q aliases later (.Ok (some (proof.key, requested)))) ∧
-      ∃ token expires budget, WireToken snapshot q (.Ok token) ∧ RestampDeadline proof snapshot expires ∧
-      EarlierInstant now expires ∧ Asked pin.server.store.catalog q aliases ∧
-      Alias.ValidForCatalog pin.server.store.catalog aliases.val ∧ Budget pin.server.store.projection = some budget ∧
-      Replied pin.server.store.catalog pin.authority.rules.val q aliases (Limits pin.server)
-        ⟨q.service, pin.server.descriptor_etag, pin.authority.subject, token, expires⟩
-        (Negotiated pin.server.store.projection q.maximum) budget (.Ok r)
-
-theorem restamp_exact {origin pin : server.Pin} {asked q : context.Query} {before snapshot : context.Snapshot}
-    {first aliases : Slice alias.Alias} {deps later : server.cache.Dependencies} {o : server.QueryOutput}
-    {proof : server.cache.SharedProof} (now : freshness.Timestamp)
-    (answered : Queried origin.server origin.authority asked before first (.Ok o)) (lent : Lends o deps (some proof))
-    (promise : Promised origin pin deps later)
-    (anchors : ∀ n ∈ q.anchors.val, Canonical n) (targets : Targets (.Verified aliases))
-    (floor : ∀ text, q.floor = some text → Utf8Valid text.bytes.val)
-    (revisions : RevisionValid deps.revision ∧ RevisionValid later.revision ∧
-      Utf8Valid deps.revision.authority.bytes.val)
-    (room : ∀ n, Canonical n → (Wanted pin q later n).text.length < UScalarTy.Usize.size) :
-    ∃ out, server.cache.Pin.restamp pin proof q aliases snapshot later now = .ok out ∧
-      Restamped pin proof q aliases snapshot later now out := by
-  obtain ⟨d, run, delivers⟩ := delivery_exact pin q aliases later anchors targets room
-  obtain ⟨still, c, ec, whole, present, spelled, pp, ps, pe, pc⟩ := lent
-  obtain ⟨out, _, go, rfl, law⟩ := restamp_delivered pin proof q aliases snapshot later now d run
-    (by rw [pc]; exact List.cons_ne_nil _ _) floor
-  have law := (law out).mpr rfl
-  refine ⟨out, go, ?_⟩
-  unfold RestampRule at law
-  rcases d with (_ | ⟨key, requested⟩) | e
-  · subst law; exact .inl delivers
-  case Err => subst law; exact ⟨rfl, .inl delivers⟩
-  obtain ⟨expires, deadline, law⟩ := law
-  rcases law with ⟨⟨same, live⟩, law⟩ | ⟨miss, rfl⟩
-  case inr => exact .inr ⟨key, requested, expires, delivers, deadline, miss⟩
-  rcases law with ⟨kind, bad, rfl⟩ | ⟨token, r, fenced, stamped, rfl⟩
-  · exact ⟨rfl, .inr ⟨key, requested, expires, delivers, deadline, same, live, bad⟩⟩
-  have hit : ∃ requested, Delivers pin q aliases later (.Ok (some (proof.key, requested))) := ⟨requested, same ▸ delivers⟩
-  rcases delivers with ⟨_, bad⟩ | ⟨on, ⟨_, bad⟩ | ⟨good, ⟨_, bad⟩ | ⟨valid, pools, resolved, _, anchor, only, _, written⟩⟩⟩
-  · cases bad
-  · cases bad
-  · cases bad
-  obtain ⟨budget, eb⟩ := Option.ne_none_iff_exists'.mp on
-  obtain ⟨reply, _, principal, _, publication⟩ := answered
-  rcases reply with ⟨_, bad⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, ⟨_, _, bad⟩ | ⟨_, _, _, _, reply⟩⟩⟩
-  · cases bad
-  · cases bad
-  · cases bad
-  cases mode : Budget origin.server.store.projection with
-  | none => rw [mode] at reply; cases reply
-  | some spent =>
-    rw [mode] at reply
-    obtain ⟨old, earlier, stamp, profile, _, listed⟩ := reply
-    have ca : Canonical anchor := (resolved.2.2.2.1 (anchor, requested) (by rw [only]; simp)).1
-    have each := listed.each
-    rw [ec] at each
-    obtain ⟨g, eo, ⟨described, _⟩⟩ : ∃ g, old.val = [g] ∧ (Described origin.server.store.catalog origin.authority.rules.val
-        (Limits origin.server) g.1 (Negotiated origin.server.store.projection asked.maximum) spent o.response.key_sets.val c ∧
-        c.requested_anchors = g.2) := by
-      generalize old.val = gs at each
-      cases each with
-      | cons h rest => cases rest; exact ⟨_, rfl, h⟩
-    have cc : Canonical c.anchor := by
-      rw [described.here]
-      exact (earlier.2.2.2.1 g (by rw [eo]; simp)).1
-    have equal : Recorded o deps c.anchor = Wanted pin q later anchor :=
-      Inputs.text_inj (by rw [← spelled, ← written, same]) revisions.1 revisions.2.1 revisions.2.2
-        (by rw [← spelled]; exact proof.key.bytes.bound) cc ca
-    simp only [Recorded, Wanted, Inputs.mk.injEq] at equal
-    obtain ⟨_, etag, revision, who, claims, here, shape, edition⟩ := equal
-    rw [stamp] at etag
-    obtain ⟨cat, rules, limits, strategy⟩ := promise revision claims (principal ▸ who) etag (publication ▸ edition)
-    rw [strategy, eb] at mode
-    cases mode
-    obtain ⟨st, sp, sk, sd, w, tail, first, contexts⟩ := stamped
-    rw [pc] at first
-    cases first
-    refine ⟨hit, token, expires, budget, fenced, deadline, live, good, valid, eb, pools, resolved, st, by rw [sp, pp, shape], sd, ?_⟩
-    have described : Described pin.server.store.catalog pin.authority.rules.val (Limits pin.server) anchor
-        (Negotiated pin.server.store.projection q.maximum) budget o.response.key_sets.val c := by
-      rw [← cat, ← rules, ← limits, ← shape, ← here, profile, described.here]
-      exact described
-    rw [only, contexts, sk, ps]
-    refine ⟨.cons ⟨relabel described requested, rfl⟩ .nil, listed.table, fun s m => ?_⟩
-    obtain ⟨c', mc, h⟩ := listed.used s m
-    rw [ec] at mc
-    cases List.mem_singleton.mp mc
-    exact ⟨_, List.mem_cons_self, h⟩
-
-#print axioms encode_exact
-#print axioms Inputs.text_inj
-#print axioms delivery_exact
-#print axioms shared_proof_exact
-#print axioms restamp_exact
+#print axioms same_rules
+#print axioms lent_speaks
+#print axioms shared_exact
+#print axioms cache_keys_exact
+#print axioms keys_apart
 end AuthzProof.ProjectionCache

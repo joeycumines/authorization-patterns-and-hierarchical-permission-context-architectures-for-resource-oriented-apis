@@ -1,2 +1,0 @@
-descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic InvalidMethodShape (Place "a" []))
-= (Diagnostic InvalidMethodShape (Place "a" []))

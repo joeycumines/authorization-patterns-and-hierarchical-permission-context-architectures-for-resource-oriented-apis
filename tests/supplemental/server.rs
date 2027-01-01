@@ -3,7 +3,9 @@ use authz::descriptor::Catalog;
 use authz::policy::{ErrorPolicy, Facts, Grant, Selection, Selector};
 use authz::policy::{Policy, Role};
 use authz::request::Gateway;
-use authz::server::{Code, Effect, Handlers, Obligation, Presence, Server, Status, Step};
+use authz::server::{
+    Code, Effect, Handlers, Obligation, PolicyOutcome, Presence, Server, Status, Step,
+};
 
 use crate::support::desc::*;
 use crate::support::*;
@@ -646,7 +648,7 @@ fn handler_policy_methods_require_registration_and_expose_an_obligation() {
         .resume(authz::server::Evidence::Policy {
             name: "inspect_policy".into(),
             revision: "r1".into(),
-            allowed: true,
+            outcome: PolicyOutcome::Allowed,
         })
         .unwrap()
         .require_ready()
@@ -1637,7 +1639,7 @@ fn policy_evidence_enforces_revision_for_handler_and_deployment_policies() {
                 .resume(Evidence::Policy {
                     name: expected_name.into(),
                     revision: "r0".into(),
-                    allowed: true,
+                    outcome: PolicyOutcome::Allowed,
                 })
                 .err()
                 .unwrap()
@@ -1649,7 +1651,7 @@ fn policy_evidence_enforces_revision_for_handler_and_deployment_policies() {
                 .resume(Evidence::Policy {
                     name: expected_name.into(),
                     revision: String::new(),
-                    allowed: true,
+                    outcome: PolicyOutcome::Allowed,
                 })
                 .err()
                 .unwrap()
@@ -1661,7 +1663,10 @@ fn policy_evidence_enforces_revision_for_handler_and_deployment_policies() {
                 .resume(Evidence::Policy {
                     name: expected_name.into(),
                     revision: "r1".into(),
-                    allowed: false,
+                    outcome: PolicyOutcome::Denied {
+                        permission: None,
+                        resource: None,
+                    },
                 })
                 .err()
                 .unwrap()
@@ -1672,7 +1677,7 @@ fn policy_evidence_enforces_revision_for_handler_and_deployment_policies() {
             .resume(Evidence::Policy {
                 name: expected_name.into(),
                 revision: "r1".into(),
-                allowed: true,
+                outcome: PolicyOutcome::Allowed,
             })
             .unwrap()
             .require_ready()
@@ -1689,7 +1694,7 @@ fn policy_evidence_enforces_revision_for_handler_and_deployment_policies() {
                 .resume(Evidence::Policy {
                     name: expected_name.into(),
                     revision: "r0".into(),
-                    allowed: true,
+                    outcome: PolicyOutcome::Allowed,
                 })
                 .err()
                 .unwrap()
@@ -1700,7 +1705,7 @@ fn policy_evidence_enforces_revision_for_handler_and_deployment_policies() {
             .resume(Evidence::Policy {
                 name: expected_name.into(),
                 revision: String::new(),
-                allowed: true,
+                outcome: PolicyOutcome::Allowed,
             })
             .unwrap()
             .require_ready()

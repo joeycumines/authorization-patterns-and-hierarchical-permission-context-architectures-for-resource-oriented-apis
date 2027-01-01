@@ -1,2 +1,0 @@
-policy::evolution::MethodPart::Debug::fmt Guards []
-= (pair (Ok unit) ["Guards"])

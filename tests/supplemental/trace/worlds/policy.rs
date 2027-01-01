@@ -91,6 +91,15 @@ pub fn ceiling(choices: &mut Choices<'_>, api: &Api) -> Ceiling {
     }))
 }
 
+fn scoped_ceilings(choices: &mut Choices<'_>, api: &Api) -> Vec<Val> {
+    choices.list(2, |choices| {
+        con(
+            "ScopedCeiling",
+            [val(site(choices, api)), val(ceiling(choices, api))],
+        )
+    })
+}
+
 /// A policy that Direct can project uses only plain permits.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Style {
@@ -231,12 +240,7 @@ pub fn policy(choices: &mut Choices<'_>, api: &Api, style: Style) -> Val {
         Vec::new()
     };
     let ceilings = if choices.rarely(4) {
-        choices.list(2, |choices| {
-            con(
-                "ScopedCeiling",
-                [val(site(choices, api)), val(ceiling(choices, api))],
-            )
-        })
+        scoped_ceilings(choices, api)
     } else {
         Vec::new()
     };
@@ -310,6 +314,13 @@ pub fn caller(choices: &mut Choices<'_>, api: &Api, style: Style) -> Val {
     if choices.rarely(4) {
         let ceiling = val(ceiling(choices, api));
         caller = con("server::Caller::with_ceiling", [caller, ceiling]);
+    }
+    if choices.rarely(6) {
+        let sites = scoped_ceilings(choices, api);
+        caller = con(
+            "server::Caller::with_scoped_ceilings",
+            [caller, Val::List(sites)],
+        );
     }
     if choices.rarely(4) {
         let kind = choices.pick(&["Supplement", "Replace"]);

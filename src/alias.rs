@@ -20,6 +20,17 @@ pub enum Visibility {
 /// List every indirect prefix of a name, also one below a prefix that is
 /// missing. Give that one as the caller wrote it, as missing too. Otherwise
 /// a refusal can show which prefix was found.
+///
+/// Prefixes are resolved from the outside in. An entry applies to a prefix
+/// that is `supplied` as the caller wrote it, or as it reads once the
+/// prefixes above it are resolved. A target is canonical: no entry is applied
+/// to it. Entries that apply to no name in the request have no effect.
+///
+/// A list with one `supplied` prefix twice, an empty one, or a target that is
+/// not a resource of the catalog is a server fault. Two entries can still
+/// apply to one prefix, one in each spelling. The first in the list counts,
+/// so give both the same outcome.
+#[derive(Clone)]
 pub enum Alias {
     Resolved {
         supplied: Name,
@@ -34,7 +45,13 @@ pub enum Alias {
 /// Client knowledge for this offer only. Never reuse a floating alias
 /// after its target may have moved. Each supplied prefix must occur only
 /// once, and a resolved target must be a resource, not a collection or the
-/// service root. This type cannot attest visibility.
+/// service root. This type cannot attest visibility, so no server takes it:
+/// ```compile_fail,E0308
+/// use authz::{client::AliasHint, request::Call, server::Pin};
+/// fn decide(pin: &Pin<'_>, call: Call<'_>, hints: &[AliasHint]) {
+///     let _ = pin.authorize_with_aliases(call, hints);
+/// }
+/// ```
 pub enum AliasHint {
     /// Known canonical target in the current session.
     Resolved { supplied: Name, target: Name },

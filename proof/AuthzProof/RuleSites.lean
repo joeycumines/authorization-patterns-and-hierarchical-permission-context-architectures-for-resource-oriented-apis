@@ -24,9 +24,9 @@ theorem checked_site {c p g direct authoring} (h : GrantCheck c p g direct autho
   · exact here
   · cases bad
 
-theorem expanded_seated {p g cred id} {cat : descriptor.Catalog} {rule : policy.Rule} {hidden}
+theorem expanded_seated {p sites g cred id} {cat : descriptor.Catalog} {rule : policy.Rule} {hidden}
     (site : g.scope.segments.val = [] ∨ IsResource cat g.scope)
-    (made : Expansion.Expanded p g cred cat.keys.val id rule) : Seated cat {rule with hidden} where
+    (made : Expansion.Expanded p sites g cred cat.keys.val id rule) : Seated cat {rule with hidden} where
   site := by rw [show ({rule with hidden} : policy.Rule).scope = g.scope from made.1.1]; exact site
   keys := fun key m => by
     obtain ⟨k, mk, same, inc⟩ := (made.2.1.membership key).mp m
@@ -53,10 +53,10 @@ theorem validated {c p direct} (h : Validation c p direct (.Ok ())) :
   obtain ⟨_, grant, _⟩ := SchemaRules.Then.ok checked
   exact checked_site grant
 
-theorem stored_seated {p : policy.document.Policy} {c who cred rules}
+theorem stored_seated {p : policy.document.Policy} {at_ c who cred rules}
     (sites : ∀ a ∈ p.bindings.val, a.grant.scope.segments.val = [] ∨ IsResource c a.grant.scope)
-    (h : Stored p c who cred (.Ok rules)) : ∀ r ∈ rules.val, Seated c r := by
-  have inv : ∀ {xs v}, Goes (StoredStep p c who cred) Accept v xs (.Ok rules) → xs ⊆ p.bindings.val →
+    (h : Stored p at_ c who cred (.Ok rules)) : ∀ r ∈ rules.val, Seated c r := by
+  have inv : ∀ {xs v}, Goes (StoredStep p at_ c who cred) Accept v xs (.Ok rules) → xs ⊆ p.bindings.val →
       (∀ r ∈ v.val, Seated c r) → ∀ r ∈ rules.val, Seated c r := by
     intro xs
     induction xs with
@@ -69,7 +69,7 @@ theorem stored_seated {p : policy.document.Policy} {c who cred rules}
         rcases step with ⟨_, step⟩ | ⟨_, eq⟩
         · obtain ⟨rule, made, _, _, _, eq, same⟩ := SchemaRules.Then.ok step
           cases same
-          have made : Expansion.Expanded _ _ _ _ _ rule := made
+          have made : Expansion.Expanded _ _ _ _ _ _ rule := made
           intro r m
           rw [eq] at m
           rcases List.mem_append.mp m with m | m
@@ -78,9 +78,9 @@ theorem stored_seated {p : policy.document.Policy} {c who cred rules}
         · cases eq; exact held
   exact inv h (fun _ m => m) (by simp)
 
-theorem session_seated {p : policy.document.Policy} {c who cred direct grants start final}
+theorem session_seated {p : policy.document.Policy} {at_ c who cred direct grants start final}
     (held : ∀ r ∈ (start : Acc).2.val, Seated c r)
-    (h : Session p c who cred direct start grants (.Ok final)) : ∀ r ∈ final.2.val, Seated c r := by
+    (h : Session p at_ c who cred direct start grants (.Ok final)) : ∀ r ∈ final.2.val, Seated c r := by
   induction grants generalizing start with
   | nil => cases h with | nil eq => cases eq; exact held
   | cons g grants ih =>
@@ -89,7 +89,7 @@ theorem session_seated {p : policy.document.Policy} {c who cred direct grants st
       refine ih ?_ tail
       obtain ⟨_, checked, h⟩ := checkpoint_ok step
       obtain ⟨rule, made, _, _, _, _, gate⟩ := expands_ok h
-      have made : Expansion.Expanded _ _ _ _ _ rule := made
+      have made : Expansion.Expanded _ _ _ _ _ _ rule := made
       intro r m
       rw [(established gate).2] at m
       rcases List.mem_append.mp m with m | m

@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic InvalidPattern (Place "a" []))
+= (Diagnostic InvalidPattern (Place "a" []))

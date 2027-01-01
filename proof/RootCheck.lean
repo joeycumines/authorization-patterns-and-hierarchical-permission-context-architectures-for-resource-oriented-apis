@@ -35,7 +35,7 @@ def document : policy.document.Policy :=
   ⟨nil,two (permit root (two (selector t%"get") (selector t%"list"))) (permit company (one (selector t%"search"))),nil,nil,nil,nil,nil⟩
 def handlers : server.Handlers := ⟨nil,nil,one t%"suite.v1.WidgetService/SearchWidgets",nil,nil,nil⟩
 def seconds (n : Nat) : freshness.Timestamp := ⟨UScalar.hcast .I64 (UScalar.wrap .U64 n),⟨0,by decide⟩⟩
-def snapshot : context.Snapshot := ⟨⟨t%"t1",none⟩,seconds 2000,seconds 1500⟩
+def snapshot : context.Snapshot := ⟨⟨t%"t1",.Current none⟩,seconds 2000,seconds 1500⟩
 
 abbrev Offered := core.result.Result client.Offer client.Unavailable
 /-- One RPC, and for each key it needs the regions where the reply proves it. -/

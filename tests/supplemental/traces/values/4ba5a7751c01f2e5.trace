@@ -1,6 +1,0 @@
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic InvalidUtf8 (Place "a" []))
-= (Diagnostic InvalidUtf8 (Place "a" []))

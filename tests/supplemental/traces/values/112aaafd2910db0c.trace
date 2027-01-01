@@ -1,0 +1,2 @@
+descriptor::register::module::Module::Clone::clone (Module [] [] [(ModuleRpc "a" true (Other 3) (Place "a" []))])
+= (Module [] [] [(ModuleRpc "a" true (Other 3) (Place "a" []))])

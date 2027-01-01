@@ -2438,6 +2438,24 @@ fn derive_effect(
     }
 }
 
+impl Catalog {
+    /// Whether the string field at this path of a method's request has a value
+    /// in every message, since a caller cannot leave it unset. Nothing if there
+    /// is no such field.
+    pub(crate) fn text_always_set(&self, method: &Method, path: &String) -> Option<bool> {
+        let Some(input) = self.schema.message(&method.input) else {
+            return None;
+        };
+        let Ok((resolved, _)) = self.schema.resolve_field_path(input, path) else {
+            return None;
+        };
+        if resolved.field.kind != 9 {
+            return None;
+        }
+        Some(!resolved.field.explicit && !resolved.field.repeated)
+    }
+}
+
 fn is_parent_reference(schema: &Schema, input: &Message, path: &String) -> Result<bool, Error> {
     let (resolved, _) = schema.resolve_field_path(input, path)?;
     match schema.reference_info(resolved.file, &resolved.field)? {

@@ -11,16 +11,6 @@ set_option linter.unusedSimpArgs false
 namespace AuthzProof.Enforcement
 open Grants Gives
 
-def Boundaries (s : server.Server) : Slice policy.document.Boundary :=
-  match s.store.projection with
-  | .Direct => ⟨[], by decide⟩
-  | _ => s.store.policy.boundaries
-
-theorem boundaries_for (s : server.Server) :
-    server.Server.boundaries s = .ok (Boundaries s) := by
-  unfold Boundaries server.Server.boundaries
-  cases s.store.projection <;> rfl
-
 def AddressBlocked (s : server.Server) (m : descriptor.Method) (a : server.Authority)
     (item : Bool) (c : request.Check) : Prop :=
   let k := c.permission.key

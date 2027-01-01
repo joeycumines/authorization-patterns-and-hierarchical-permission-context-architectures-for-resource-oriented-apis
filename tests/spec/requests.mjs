@@ -2,13 +2,13 @@
 // each path that a permission can name, and what each write of a guarded
 // resource sets. Every rule about those is the model's.
 
-import { Uncovered, bare, decoded, fields as records } from './descriptors.mjs';
+import { Uncovered, bare, decoded, fields as records, VARINT } from './descriptors.mjs';
 
 const REPEATED = 3, EXPLICIT = 1, IMPLICIT = 2, PROTO3 = 999, DOUBLE = 1, FLOAT = 2, FIXED64 = 6, FIXED32 = 7, BOOL = 8, STRING = 9, GROUP = 10, MESSAGE = 11, BYTES = 12, ENUM = 14, SFIXED32 = 15, SFIXED64 = 16;
 const FIXED = new Map([[DOUBLE, 8], [FIXED64, 8], [SFIXED64, 8], [FLOAT, 4], [FIXED32, 4], [SFIXED32, 4]]);
 
 const fieldsOf = (descriptors, type) => descriptors.messages.get(type)?.record.records(2) ?? [];
-const oneofOf = (field) => (field.fields.some(([n]) => n === 9) && !field.flag(17) ? field.number(9) : null);
+const oneofOf = (field) => (field.all(9, VARINT).length && !field.flag(17) ? field.number(9) : null);
 
 /** Whether a field tells its default from no value at all. An edition says so by its features, which a file sets for its fields. */
 function explicit(descriptors, type, field) {

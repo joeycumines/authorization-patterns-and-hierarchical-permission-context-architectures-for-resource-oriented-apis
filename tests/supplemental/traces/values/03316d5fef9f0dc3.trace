@@ -1,4 +1,0 @@
-policy::Grant::when (policy::Grant::permit (Name "" []) (Roles [])) "owner"
-= (Ok (new #0 (Grant (Name "" []) Permit (Roles []))))
-alias::Visibility::Clone::clone OwnResource
-= OwnResource

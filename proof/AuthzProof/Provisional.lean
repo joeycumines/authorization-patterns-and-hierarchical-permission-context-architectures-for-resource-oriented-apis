@@ -115,14 +115,14 @@ def Membership (p : Pending) (m : descriptor.Method) (n : name.Name) (act : requ
 
 theorem membership (p : Pending) (m : descriptor.Method) (n : name.Name) (act : request.Check)
     (diag : server.Status)
-    (room : p.tasks.val.length+1 < UScalarTy.Usize.size) :
+    (room : p.tasks.val.length+1 < UScalarTy.Usize.size) (opened : Opened p) :
     Gives Eq (Pending.request_membership p m n act diag) (Membership p m n act diag) := by
   obtain ⟨b,run,iff⟩ := creates_named m act
   unfold Pending.request_membership Membership
   rw [pick_or]
   refine known (empty n.segments) (pick_iff decide_eq_true_iff (fun _ => ret rfl) (fun _ => ?_))
   refine known run (pick_iff iff (fun _ => ret rfl) (fun _ => ?_))
-  obtain ⟨⟨i,q⟩,_,call,rfl,unique⟩ := row_index p n diag room
+  obtain ⟨⟨i,q⟩,_,call,rfl,unique⟩ := row_index p n diag room opened
   refine known call ?_
   exact (ret rfl).same (by intro; simp [unique])
 
@@ -130,7 +130,7 @@ theorem Membership.keeps {a slots cost p m n act diag state} (h : Membership p m
     (q : Queue a slots cost p.tasks) : Added a slots (cost+1) p state := by
   rcases h with ⟨_,rfl⟩ | ⟨_,i,place⟩
   · exact .refl (q.more (Nat.le_refl _) (Nat.le_succ _))
-  exact ⟨(q.row place).1,(q.row place).2.2⟩
+  exact ⟨(q.row place).1,(q.row place).2.2,place.grows⟩
 
 def ConcreteParents (c : request.Check) : Option (Slice name.Name) :=
   match c.target, c.address with

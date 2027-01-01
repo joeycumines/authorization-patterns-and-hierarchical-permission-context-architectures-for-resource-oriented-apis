@@ -1,0 +1,4 @@
+policy::document::Role::Clone::clone (Role "a" [])
+= (Role "a" [])
+policy::Selector::Clone::clone (Selector Any (Class Admin))
+= (Selector Any (Class Admin))

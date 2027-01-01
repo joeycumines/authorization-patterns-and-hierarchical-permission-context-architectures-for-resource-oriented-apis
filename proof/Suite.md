@@ -22,9 +22,9 @@ operation. These need a word more:
   `Suite/Schema.lean`. The schema literals come from the protobuf descriptors,
   including raw option values. The resource, permissions, bindings, method order
   and write shapes follow the declarations in `suite.proto`.
-* `SuiteEtagCheck.lean` compares the quoted tag with literal v1 segments, byte
-  for byte. It freezes the v1 representation for this regression. The protocol
-  treats the tag as opaque.
+* `SuiteEtagCheck.lean` spells the canonical form of that API and hashes it. The
+  expected digest comes from `shasum`. A change to the canonical form fails here,
+  since it changes the tag of every API. The protocol treats the tag as opaque.
 * `SuiteReadCheck.lean` builds the server from that catalog and a team grant,
   passes Alice's protobuf GetWidget through authorization and answers the row
   read. The equality covers the pending state, the disclosure fields and the
@@ -42,6 +42,17 @@ operation. These need a word more:
   context.
 * `GroupStackCheck.lean` decodes 512 nested groups, all 1,024 fields in order,
   and refuses the same bytes when only the last field number changes.
+
+* `SessionCheck.lean` signs in with scoped ceilings. One above a role narrows it,
+  and one below it makes every call fail, unless the credential already withholds
+  the same (§3.3). It also asks what the reads of the API show the caller.
+* `HandlerPolicyCheck.lean` decides a call by a policy of the handler, whose
+  refusal repeats only what the request said, then a batch whose item names are
+  looked up after its operation is authorized. That gives the same answer as
+  looking them up first (§4.3).
+* `ManifestCheck.lean` writes the interpretation manifest of
+  `tests/fixtures/widgets.pb`. The expected JSON follows the declarations in
+  `widgets.proto` and the format that `Catalog::manifest` documents.
 
 ## What keeps a reduction small
 
@@ -70,9 +81,9 @@ those of [README.md](README.md#what-the-theorems-assume).
 ## Cost
 
 One run of `gmake proof.checks` on each kernel, one check at a time, on an M2 Pro
-with 32 GB (aarch64-apple-darwin), for the current `src/` (`Generated.lean` sha256
-`8b3dc4f14a664cc309e484532568881b05afb2bce78f815bcf9a55485655ceef`, commit
-`e2fe723`). The times include elaboration, the axiom and computation audits and
+with 32 GB (aarch64-apple-darwin), recorded at commit `e2fe723` (`Generated.lean`
+sha256 `8b3dc4f14a664cc309e484532568881b05afb2bce78f815bcf9a55485655ceef`). Checks
+added since are not in the table. The times include elaboration, the axiom and computation audits and
 printing normal forms. Memory is the maximum resident set that `time -l` reports.
 Read both as an order of magnitude. The logs of your own run are in
 `proof/.lake/checks/<kernel>/logs/`.

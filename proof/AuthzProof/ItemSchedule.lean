@@ -24,6 +24,7 @@ structure Slotted (a : server.Authority) (n cost : Nat) (p : Pending) : Prop whe
   effects : p.effects.val.length = n
   alerts : p.alerts.val.length ≤ AlertMax
   parents : KnownParents p.parents
+  opened : Opened p
 
 theorem Slotted.more {a n v w p} (h : Slotted a n v p) (le : v ≤ w) : Slotted a n w p :=
   { h with queue := h.queue.more (Nat.le_refl _) le }
@@ -33,17 +34,18 @@ theorem Slotted.placed {a n v p} {i : Std.Usize} (h : Slotted a n v p) (lt : i.v
 
 theorem Slotted.enqueued {a n v w p q} (h : Slotted a n v p) (add : Enqueued a n w p q) :
     Slotted a n w q := by
-  obtain ⟨queue,judged⟩ := add
+  have opened := add.opened h.opened
+  obtain ⟨queue,judged,_⟩ := add
   have same := judged.same
   exact ⟨queue,judged.statuses.trans h.statuses,judged.verdicts.trans h.order,judged.effects.trans h.effects,
-    by rw [same];exact h.alerts,by rw [same];exact h.parents⟩
+    by rw [same];exact h.alerts,by rw [same];exact h.parents,opened⟩
 
 theorem Slotted.held {a n v w p q} (h : Slotted a n v p) (add : Held a n w p q) :
     Slotted a n w q := by
-  obtain ⟨queue,count,same⟩ := add
+  obtain ⟨queue,count,grows,same⟩ := add
   have effects := count.trans h.effects
   rw [same]
-  exact ⟨queue,h.statuses,h.order,effects,h.alerts,h.parents⟩
+  exact ⟨queue,h.statuses,h.order,effects,h.alerts,h.parents,Nat.le_trans h.opened grows⟩
 
 theorem Slotted.framed {a n v p} (h : Slotted a n v p) (nonempty : 0 < n) (small : v ≤ TaskMax) : Framed p := by
   refine ⟨⟨h.order.trans h.statuses.symm,.inr (h.effects.trans h.statuses.symm),?_⟩,
@@ -68,7 +70,7 @@ def MarkItem (p : Pending) (i : Std.Usize) (e : server.Status) :=
 
 theorem Slotted.mark {a n cost p} (h : Slotted a n cost p) (i : Std.Usize) (e : server.Status) :
     Slotted a n cost (MarkItem p i e) :=
-  ⟨h.queue,by simpa [MarkItem] using h.statuses,h.order,h.effects,h.alerts,h.parents⟩
+  ⟨h.queue,by simpa [MarkItem] using h.statuses,h.order,h.effects,h.alerts,h.parents,h.opened⟩
 
 def ScheduleItem (s : server.Server) (a : server.Authority) (m : descriptor.Method)
     (i : Std.Usize) (it : request.Item) (p : Pending) (out : Sum Pending Decisions) :=
@@ -116,7 +118,7 @@ theorem schedule_item (s : server.Server) (a : server.Authority) (m : descriptor
     Option.some.injEq,exists_eq_left']
   refine pick_iff meaning (fun _ => ?_) (fun _ => ret .more)
   refine bind_fact (schedule_checks s a m _ _ _ _ _ inputs (prior.placed lt) prior.queue
-    (by simpa [InSlot] using lt) room rules) ?_
+    (by simpa [InSlot] using lt) room rules prior.opened) ?_
   rintro ⟨r,q⟩ done
   cases r with
   | Ok _ => exact ret .more

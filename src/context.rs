@@ -6,6 +6,7 @@ use crate::descriptor::{Catalog, Key};
 use crate::freshness::{FenceError, Source, Timestamp};
 use crate::policy::Boundary;
 use crate::policy::{self, Rule};
+use crate::server::cache::{self, SharedProof};
 use crate::{Name, Pattern, Region};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -601,13 +602,16 @@ pub(crate) fn project(
     aliases: &[Alias],
     mode: &Projection,
     boundaries: &[Boundary],
-) -> Result<Response, ContextError> {
+    basis: &String,
+    proofs: &[SharedProof],
+    now: Timestamp,
+) -> Result<(Response, Vec<usize>), ContextError> {
     let service = validate_query(catalog, query, aliases)?;
     if !alias::Aliases::Verified(aliases).valid_for_catalog(catalog) {
         return Err(ContextError::Fault);
     }
     let token = snapshot.token(query)?;
-    let expires = snapshot.expires();
+    let mut expires = snapshot.expires();
     let profile = mode.profile(query.maximum);
     let budget = match mode {
         Projection::Declarations => return Err(ContextError::Disabled),
@@ -619,7 +623,20 @@ pub(crate) fn project(
     let resolved = resolve_anchors(catalog, &query.anchors, aliases)?;
     let mut contexts: Vec<Context> = Vec::new();
     let mut key_sets: Vec<KeySet> = Vec::new();
+    let mut computed = Vec::new();
     for (anchor, requested) in resolved.iter() {
+        if let Some(i) = cache::find(proofs, basis, anchor, now) {
+            let proof = &proofs[i];
+            expires = expires.earlier(proof.expires());
+            contexts.push(Context {
+                anchor: anchor.clone(),
+                requested_anchors: requested.to_vec(),
+                claims: renumber(proof.claims(), proof.key_sets(), &mut key_sets),
+                descendants_omitted: false,
+            });
+            continue;
+        }
+        computed.push(contexts.len());
         let context = project_context(
             catalog,
             rules,
@@ -632,7 +649,7 @@ pub(crate) fn project(
         );
         contexts.push(context);
     }
-    Ok(Response {
+    let response = Response {
         stamp: Stamp {
             service,
             descriptor_etag: etag.clone(),
@@ -644,7 +661,55 @@ pub(crate) fn project(
         key_sets,
         contexts,
         discarded: 0,
-    })
+    };
+    Ok((response, computed))
+}
+
+/// The same claims, with their key sets numbered in another table.
+pub(crate) fn renumber(claims: &[Group], from: &[KeySet], into: &mut Vec<KeySet>) -> Vec<Group> {
+    let mut out = Vec::new();
+    for claim in claims {
+        let key_set = match find_key_set(from, claim.key_set) {
+            Some(i) => key_set_id(into, &from[i].keys),
+            None => continue,
+        };
+        out.push(Group {
+            scope: claim.scope.clone(),
+            key_set,
+            kind: claim.kind,
+            holes: claim.holes.clone(),
+        });
+    }
+    out
+}
+
+fn find_key_set(key_sets: &[KeySet], id: i32) -> Option<usize> {
+    let mut i = 0;
+    while i < key_sets.len() {
+        if key_sets[i].id == id {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The canonical anchors that a reply to this query has contexts for, in
+/// order, each with the names that asked for it.
+pub(crate) fn anchors(
+    catalog: &Catalog,
+    query: &Query,
+    aliases: &[Alias],
+    mode: &Projection,
+) -> Result<Vec<(Name, Vec<Name>)>, ContextError> {
+    if matches!(mode, Projection::Declarations) {
+        return Err(ContextError::Disabled);
+    }
+    validate_query(catalog, query, aliases)?;
+    if !alias::Aliases::Verified(aliases).valid_for_catalog(catalog) {
+        return Err(ContextError::Fault);
+    }
+    resolve_anchors(catalog, &query.anchors, aliases)
 }
 
 /// The canonical anchor, or none when a prefix resolves to nothing or to a
@@ -667,7 +732,7 @@ fn resolve_anchor(
     }
 }
 
-pub(crate) fn resolve_anchors(
+fn resolve_anchors(
     catalog: &Catalog,
     anchors: &[Name],
     aliases: &[Alias],
@@ -904,6 +969,7 @@ fn key_has_private_rule(rules: &[Rule], key: &String, anchor: &Name) -> bool {
 }
 
 mod codec;
+pub(crate) use codec::push_i32_decimal;
 pub(crate) use codec::validate_response_key_sets;
 
 #[cfg(test)]
@@ -991,19 +1057,34 @@ mod tests {
         maximum: Profile,
         mode: &Projection,
     ) -> Response {
+        answer(rules, &query(anchors, maximum), &snapshot_ts(100, 50), mode).unwrap()
+    }
+
+    fn answer(
+        rules: &[Rule],
+        query: &Query,
+        snapshot: &Snapshot,
+        mode: &Projection,
+    ) -> Result<Response, ContextError> {
         let catalog = Catalog::interpret(WIDGETS, SERVICE).unwrap();
-        project(
+        let none = String::new();
+        let etag = String::from("etag-1");
+        let subject = String::from("alice/ctx");
+        let (response, _) = project(
             &catalog,
             rules,
-            &query(anchors, maximum),
-            &snapshot_ts(100, 50),
-            &String::from("etag-1"),
-            &String::from("alice/ctx"),
+            query,
+            snapshot,
+            &etag,
+            &subject,
             &[],
             mode,
             &[],
-        )
-        .unwrap()
+            &none,
+            &[],
+            ts(0),
+        )?;
+        Ok(response)
     }
 
     #[test]
@@ -1013,17 +1094,11 @@ mod tests {
         assert!(Profile::GrantShaped.negotiate(Profile::ScopedClaims) == Profile::GrantShaped);
         assert!(Profile::GrantShaped.negotiate(Profile::GrantShaped) == Profile::GrantShaped);
         let rules = [permit("companies/A", "widgets.get")];
-        let catalog = Catalog::interpret(WIDGETS, SERVICE).unwrap();
-        let response = project(
-            &catalog,
+        let response = answer(
             &rules,
             &query(&["companies/A/teams/B"], Profile::ScopedClaims),
             &snapshot_ts(100, 50),
-            &String::from("e"),
-            &String::from("s"),
-            &[],
             &Projection::Direct,
-            &[],
         )
         .unwrap();
         assert!(response.profile == Profile::GrantShaped);
@@ -1031,36 +1106,25 @@ mod tests {
 
     #[test]
     fn invalid_queries_are_rejected() {
-        let catalog = Catalog::interpret(WIDGETS, SERVICE).unwrap();
         let rules = [permit("companies/A", "widgets.get")];
         let q = query(
             &["companies/A/teams/B", "companies/A/teams/B"],
             Profile::ScopedClaims,
         );
-        let result = project(
-            &catalog,
+        let result = answer(
             &rules,
             &q,
             &snapshot_ts(100, 50),
-            &String::from("e"),
-            &String::from("s"),
-            &[],
             &mode(Profile::ScopedClaims),
-            &[],
         );
         assert!(matches!(result, Err(ContextError::InvalidQuery)));
         let mut q = query(&["companies/A/teams/B"], Profile::ScopedClaims);
         q.service = String::from("other.example");
-        let result = project(
-            &catalog,
+        let result = answer(
             &rules,
             &q,
             &snapshot_ts(100, 50),
-            &String::from("e"),
-            &String::from("s"),
-            &[],
             &mode(Profile::ScopedClaims),
-            &[],
         );
         assert!(matches!(result, Err(ContextError::InvalidQuery)));
         let empty = Query {
@@ -1069,16 +1133,11 @@ mod tests {
             maximum: Profile::ScopedClaims,
             floor: None,
         };
-        let result = project(
-            &catalog,
+        let result = answer(
             &rules,
             &empty,
             &snapshot_ts(100, 50),
-            &String::from("e"),
-            &String::from("s"),
-            &[],
             &mode(Profile::ScopedClaims),
-            &[],
         );
         assert!(matches!(result, Err(ContextError::InvalidQuery)));
         let fenced = Snapshot {
@@ -1093,17 +1152,7 @@ mod tests {
         };
         let mut floored = query(&["companies/A/teams/B"], Profile::ScopedClaims);
         floored.floor = Some(String::from("not-a-token"));
-        let result = project(
-            &catalog,
-            &rules,
-            &floored,
-            &fenced,
-            &String::from("e"),
-            &String::from("s"),
-            &[],
-            &mode(Profile::ScopedClaims),
-            &[],
-        );
+        let result = answer(&rules, &floored, &fenced, &mode(Profile::ScopedClaims));
         assert!(matches!(result, Err(ContextError::InvalidSnapshot)));
     }
 
@@ -1205,22 +1254,11 @@ mod tests {
             permit("companies/A", "widgets.get"),
             forbid("companies/A/teams/B", "widgets.get"),
         ];
-        let catalog = Catalog::interpret(WIDGETS, SERVICE).unwrap();
-        let response = project(
-            &catalog,
-            &rules,
-            &query(&["companies/A"], Profile::ScopedClaims),
-            &snapshot_ts(100, 50),
-            &String::from("etag-1"),
-            &String::from("alice/ctx"),
-            &[],
-            &Projection::Indexed {
-                maximum: Profile::ScopedClaims,
-                descendant_budget: Some(0),
-            },
-            &[],
-        )
-        .unwrap();
+        let mode = Projection::Indexed {
+            maximum: Profile::ScopedClaims,
+            descendant_budget: Some(0),
+        };
+        let response = project_sample(&rules, &["companies/A"], Profile::ScopedClaims, &mode);
         assert!(response.contexts[0].descendants_omitted);
         for claim in response.contexts[0].claims.iter() {
             assert!(claim.kind != Kind::Allow);
@@ -1305,7 +1343,7 @@ mod tests {
             ],
             Profile::ScopedClaims,
         );
-        let response = project(
+        let (response, _) = project(
             &catalog,
             &rules,
             &q,
@@ -1315,6 +1353,9 @@ mod tests {
             &aliases,
             &mode(Profile::ScopedClaims),
             &[],
+            &String::new(),
+            &[],
+            ts(0),
         )
         .unwrap();
         assert!(response.contexts.len() == 1);

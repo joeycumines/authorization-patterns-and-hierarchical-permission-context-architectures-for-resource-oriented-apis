@@ -1,224 +1,250 @@
-//! Optional reuse of a projection across sessions (§3.8).
+//! Optional reuse of projections across sessions (§3.8).
 //!
-//! The host owns the cache and supplies its two non-wire dependencies. A
-//! cache miss means **compute the projection**, not "the caller has no keys".
-//! Only a successful local projection can produce a [`SharedProof`]. Never
+//! The host owns the cache. It looks up [`Pin::cache_keys`], answers with
+//! [`Pin::query_with_proofs`], and stores [`QueryOutput::shared_proofs`]. A
+//! miss is computed, so a reply never depends on what the cache holds. Never
 //! cache a whole response: its token, subject and deadline belong to a session.
 
-use super::{Alias, Pin, QueryError, QueryOutput};
+use super::{
+    Alias, Authority, Caller, Pin, QueryError, QueryOutput, ResolvedGrants, Server, digest,
+};
 use crate::Name;
-use crate::context::{Context, ContextError, KeySet, Profile, Query, Response, Snapshot, Stamp};
-use crate::freshness::{Revision, Timestamp, push_number};
+use crate::context::{self, Group, KeySet, Profile, Query, Snapshot};
+use crate::freshness::{Timestamp, push_number};
+use crate::policy::spelling;
 use alloc::{string::String, vec::Vec};
 
-/// Authenticated facts used to identify a reusable projection. A change in
-/// grants, descriptor delivery, or visibility must change at least one input.
-pub struct Dependencies<'a> {
-    /// Authority, epoch and revision of all policy data used by this proof.
-    pub revision: &'a Revision,
-    /// A versioned digest of every authenticated input affecting policy:
-    /// delegation, ceilings, session grants, visibility, assurance, etc.
-    /// Exclude session identity and wall time. Bypass caching when you cannot
-    /// bound time-dependent rules by a proof expiry.
+/// What the host supplies to answer from its cache.
+pub struct Reuse<'a> {
+    /// A versioned digest of every authenticated input that affects policy:
+    /// delegation, visibility, assurance and so on. Exclude session identity
+    /// and wall time. Leave it empty to bypass the cache, as you must where
+    /// no proof expiry bounds a time-dependent rule.
     pub claims_digest: &'a str,
+    /// What the cache holds under [`Pin::cache_keys`]. An entry stored for
+    /// another query, caller or revision is ignored, and so is an expired one.
+    pub proofs: &'a [SharedProof],
+    /// The time by the server's clock.
+    pub now: Timestamp,
 }
 
-/// A projection without a session identifier, session deadline or reply token.
+/// What one canonical anchor grants, without a session identifier, session
+/// deadline, reply token or requested spelling.
+///
+/// Only [`QueryOutput::shared_proofs`] makes one, so a cache cannot hold a
+/// claim that no query computed:
+/// ```compile_fail,E0451
+/// use authz::{Name, server::cache::SharedProof};
+/// fn moved(proof: SharedProof, anchor: Name) -> SharedProof {
+///     SharedProof { anchor, ..proof }
+/// }
+/// ```
+#[derive(Clone)]
 pub struct SharedProof {
-    key: String,
-    profile: Profile,
+    basis: String,
+    anchor: Name,
+    claims: Vec<Group>,
     key_sets: Vec<KeySet>,
-    contexts: Vec<Context>,
-    proof_expiry: Timestamp,
+    expires: Timestamp,
 }
 
 impl SharedProof {
-    /// The storage key for this entry. It includes private authorization
+    /// The storage key of this entry. It includes private authorization
     /// inputs and must not be returned to a caller.
-    pub fn key(&self) -> &str {
-        &self.key
+    pub fn key(&self) -> String {
+        entry_key(&self.basis, &self.anchor)
     }
 
     /// The entry must be evicted no later than this instant.
     pub fn expires(&self) -> Timestamp {
-        self.proof_expiry
+        self.expires
+    }
+
+    pub(crate) fn claims(&self) -> &[Group] {
+        &self.claims
+    }
+
+    pub(crate) fn key_sets(&self) -> &[KeySet] {
+        &self.key_sets
     }
 }
 
-fn component(key: &mut String, part: &str) {
-    push_number(key, part.len() as u64);
-    key.push_str(":");
-    key.push_str(part);
+/// The tagged root alone has an empty spelling.
+fn entry_key(basis: &String, anchor: &Name) -> String {
+    let mut key = basis.clone();
+    spelling::text(&mut key, anchor.as_str());
+    key
 }
 
-fn encode(
-    service: &str,
-    etag: &str,
-    principal: &str,
+fn entry_keys(basis: &String, anchors: &[(Name, Vec<Name>)]) -> Vec<String> {
+    let mut keys = Vec::new();
+    for anchor in anchors {
+        keys.push(entry_key(basis, &anchor.0));
+    }
+    keys
+}
+
+/// The entry that settles this anchor, if there is one.
+pub(crate) fn find(
+    proofs: &[SharedProof],
+    basis: &String,
     anchor: &Name,
-    profile: Profile,
-    publication: u64,
-    deps: Dependencies<'_>,
-) -> Option<String> {
-    if service.is_empty()
-        || etag.is_empty()
-        || principal.is_empty()
-        || deps.claims_digest.is_empty()
-    {
+    now: Timestamp,
+) -> Option<usize> {
+    if basis.is_empty() {
         return None;
     }
-    // Every string is length-prefixed, including the canonical anchor.
-    // Only the tagged root has a zero-length spelling.
-    let mut key = String::from("proof/1:");
-    push_number(&mut key, publication);
-    key.push_str(":");
-    component(&mut key, service);
-    component(&mut key, etag);
-    component(&mut key, deps.revision.to_token().as_str());
-    component(&mut key, principal);
-    component(&mut key, deps.claims_digest);
-    component(&mut key, anchor.as_str());
-    key.push_str(match profile {
-        Profile::GrantShaped => "grant",
-        Profile::ScopedClaims => "scoped",
+    let mut i = 0;
+    while i < proofs.len() {
+        let proof = &proofs[i];
+        if proof.basis == *basis && proof.anchor == *anchor && !proof.expires.is_expired_at(now) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Everything besides the stored policy that decides a caller's rules. A key
+/// holds only a digest of it, since a session may supply thousands of grants.
+pub(super) fn session(caller: &Caller) -> String {
+    let mut out = String::new();
+    spelling::ceiling(&mut out, &caller.credential);
+    spelling::sites(&mut out, &caller.sites);
+    match &caller.grants {
+        ResolvedGrants::Replace(grants) => {
+            out.push_str("=");
+            spelling::grants(&mut out, grants);
+        }
+        ResolvedGrants::Supplement(grants) => {
+            out.push_str("+");
+            spelling::grants(&mut out, grants);
+        }
+    }
+    out
+}
+
+/// Everything besides its anchor that a proof depends on, or an empty text if
+/// something is missing. An alert must reach the operator each time, so
+/// nothing that raised one is reused.
+pub(super) fn basis(
+    server: &Server,
+    authority: &Authority,
+    profile: Profile,
+    snapshot: &Snapshot,
+    claims_digest: &str,
+) -> String {
+    let empty = String::new();
+    let Some(service) = server.store.catalog.api_service() else {
+        return empty;
+    };
+    let Some(revision) = snapshot.source.revision() else {
+        return empty;
+    };
+    if claims_digest.is_empty() || !authority.alerts.is_empty() {
+        return empty;
+    }
+    let mut basis = String::from("proof/2:");
+    push_number(&mut basis, server.store.revision());
+    basis.push_str(":");
+    spelling::text(&mut basis, service);
+    spelling::text(&mut basis, &server.descriptor_etag);
+    spelling::text(&mut basis, revision.to_token().as_str());
+    spelling::text(&mut basis, &authority.principal);
+    spelling::text(&mut basis, &digest::quoted(authority.session.as_bytes()));
+    spelling::text(&mut basis, claims_digest);
+    basis.push_str(match profile {
+        Profile::GrantShaped => "g",
+        Profile::ScopedClaims => "s",
     });
-    Some(key)
+    basis
 }
 
 impl QueryOutput {
-    /// Cache only one canonical anchor. An alias can move or become hidden
-    /// without advancing the policy revision, and an omitted or budgeted
-    /// reply must not displace a complete proof.
-    pub fn shared_proof(&self, deps: Dependencies<'_>) -> Option<SharedProof> {
-        let reply = &self.response;
-        if !self.alerts.is_empty() || reply.contexts.len() != 1 {
-            return None;
+    /// What this reply computed and another session may reuse. That excludes
+    /// a context which withholds claims, and every reply that raised alerts,
+    /// has no claims digest or whose source has no revision.
+    pub fn shared_proofs(&self) -> Vec<SharedProof> {
+        let mut proofs = Vec::new();
+        if self.basis.is_empty() {
+            return proofs;
         }
-        let context = &reply.contexts[0];
-        if context.descendants_omitted {
-            return None;
+        for &i in self.computed.iter() {
+            let context = &self.response.contexts[i];
+            if context.descendants_omitted {
+                continue;
+            }
+            let mut key_sets = Vec::new();
+            let claims = context::renumber(&context.claims, &self.response.key_sets, &mut key_sets);
+            proofs.push(SharedProof {
+                basis: self.basis.clone(),
+                anchor: context.anchor.clone(),
+                claims,
+                key_sets,
+                expires: self.proof_expiry,
+            });
         }
-        let key = match encode(
-            &reply.stamp.service,
-            &reply.stamp.descriptor_etag,
-            &self.principal,
-            &context.anchor,
-            reply.profile,
-            self.publication,
-            deps,
-        ) {
-            Some(key) => key,
-            None => return None,
-        };
-        let mut contexts = reply.contexts.clone();
-        // Alias spelling belongs to the delivery, never the cached proof.
-        contexts[0].requested_anchors = Vec::new();
-        Some(SharedProof {
-            key,
-            profile: reply.profile,
-            contexts,
-            key_sets: reply.key_sets.clone(),
-            proof_expiry: self.proof_expiry,
-        })
+        proofs
     }
 }
 
 impl Pin<'_> {
-    /// Look up only a single canonical context. Resolve indirect names
-    /// afresh; any omission, ambiguity or missing dependency is a miss.
-    pub fn cache_key(
+    /// The storage keys of what a reply to this query can reuse, one for each
+    /// canonical anchor. There are none if nothing can be reused, and none for
+    /// an invalid query.
+    pub fn cache_keys(
         &self,
         query: &Query,
-        aliases: &[Alias],
-        deps: Dependencies<'_>,
-    ) -> Option<String> {
-        let Ok(Some((key, _))) = self.delivery(query, aliases, deps) else {
-            return None;
-        };
-        Some(key)
-    }
-
-    fn delivery(
-        &self,
-        query: &Query,
-        aliases: &[Alias],
-        deps: Dependencies<'_>,
-    ) -> Result<Option<(String, Vec<Name>)>, ContextError> {
-        let store = &self.server.store;
-        if matches!(store.projection, crate::context::Projection::Declarations) {
-            return Err(ContextError::Disabled);
-        }
-        let service = crate::context::validate_query(&store.catalog, query, aliases)?;
-        if !crate::alias::Aliases::Verified(aliases).valid_for_catalog(&store.catalog) {
-            return Err(ContextError::Fault);
-        }
-        let anchors = crate::context::resolve_anchors(&store.catalog, &query.anchors, aliases)?;
-        if anchors.len() != 1 || !self.authority.alerts.is_empty() {
-            return Ok(None);
-        }
-        let Some(key) = encode(
-            &service,
-            &self.server.descriptor_etag,
-            &self.authority.principal,
-            &anchors[0].0,
-            store.projection.profile(query.maximum),
-            store.revision(),
-            deps,
-        ) else {
-            return Ok(None);
-        };
-        Ok(Some((key, anchors[0].1.clone())))
-    }
-
-    /// Recheck a cache hit against this server and authenticated caller.
-    /// `Ok(None)` is a cache miss. A replica still fences the request;
-    /// a hit cannot extend a deadline or roll back a revocation.
-    pub fn restamp(
-        &self,
-        proof: &SharedProof,
-        query: &Query,
-        aliases: &[Alias],
         snapshot: &Snapshot,
-        deps: Dependencies<'_>,
-        now: Timestamp,
-    ) -> Result<Option<Response>, QueryError> {
-        let (key, requested) = match self.delivery(query, aliases, deps) {
-            Ok(Some(hit)) => hit,
-            Ok(None) => return Ok(None),
-            Err(kind) => {
-                return Err(QueryError {
-                    kind,
-                    alerts: self.authority.alerts.clone(),
-                });
-            }
+        aliases: &[Alias],
+        claims_digest: &str,
+    ) -> Vec<String> {
+        let store = &self.server.store;
+        let Ok(anchors) = context::anchors(&store.catalog, query, aliases, &store.projection)
+        else {
+            return Vec::new();
         };
-        let expires = proof.proof_expiry.earlier(snapshot.expires());
-        if key != proof.key || expires.is_expired_at(now) {
-            return Ok(None);
+        let profile = store.projection.profile(query.maximum);
+        let basis = basis(
+            self.server,
+            &self.authority,
+            profile,
+            snapshot,
+            claims_digest,
+        );
+        if basis.is_empty() {
+            return Vec::new();
         }
-        let token = match snapshot.token(query) {
-            Ok(token) => token,
-            Err(kind) => {
-                return Err(QueryError {
-                    kind,
-                    alerts: self.authority.alerts.clone(),
-                });
-            }
-        };
-        let mut contexts = proof.contexts.clone();
-        contexts[0].requested_anchors = requested;
-        Ok(Some(Response {
-            stamp: Stamp {
-                service: query.service.clone(),
-                descriptor_etag: self.server.descriptor_etag.clone(),
-                subject: self.authority.subject.clone(),
-                token,
-                expires,
-            },
-            profile: proof.profile,
-            key_sets: proof.key_sets.clone(),
-            contexts,
-            discarded: 0,
-        }))
+        entry_keys(&basis, &anchors)
+    }
+
+    /// Answer like [`Self::query_with_aliases`], reusing what the cache holds
+    /// for each anchor and computing the rest. The reply expires no later than
+    /// anything it reuses. The source still fences it, so a cached entry can
+    /// neither roll back a revocation nor outlive its deadline.
+    pub fn query_with_proofs(
+        &self,
+        query: &Query,
+        snapshot: &Snapshot,
+        aliases: &[Alias],
+        reuse: Reuse<'_>,
+    ) -> Result<QueryOutput, QueryError> {
+        let profile = self.server.store.projection.profile(query.maximum);
+        let basis = basis(
+            self.server,
+            &self.authority,
+            profile,
+            snapshot,
+            reuse.claims_digest,
+        );
+        self.server.project(
+            &self.authority,
+            query,
+            snapshot,
+            aliases,
+            basis,
+            reuse.proofs,
+            reuse.now,
+        )
     }
 }

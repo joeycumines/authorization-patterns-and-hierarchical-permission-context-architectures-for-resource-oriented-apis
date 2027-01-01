@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Debug::fmt (Diagnostic TooManyPatterns (Place "a" [])) []
+= (pair (Ok unit) ["a" ": " "resource declares too many name patterns"])

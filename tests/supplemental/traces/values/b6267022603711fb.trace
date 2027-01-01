@@ -1,0 +1,2 @@
+descriptor::register::module::ModuleRpc::Clone::clone (ModuleRpc "a" false Idempotent (Place "a" []))
+= (ModuleRpc "a" false Idempotent (Place "a" []))

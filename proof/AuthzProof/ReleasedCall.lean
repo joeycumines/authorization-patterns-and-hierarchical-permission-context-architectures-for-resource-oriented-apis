@@ -24,7 +24,7 @@ theorem granted_within {c} {cs : List request.Check} {P : request.Check → Prop
 
 /-- A call whose permission is decided elsewhere waits for that decision. -/
 theorem policy_answered {domain id work denial E ready rest} (kind : work = .HandlerPolicy id ∨ work = .DeploymentPolicy id)
-    (consumed : Consume Resumes E (.Ok (PolicyWork a domain work denial)) (.Ok (.Ready ready)) rest) : ∃ used, E = used ++ rest ∧ Evidence.Policy id a.revision true ∈ used := by
+    (consumed : Consume Resumes E (.Ok (PolicyWork a domain work denial)) (.Ok (.Ready ready)) rest) : ∃ used, E = used ++ rest ∧ Evidence.Policy id a.revision .Allowed ∈ used := by
   obtain ⟨used, split, consumed⟩ := history_used consumed
   obtain ⟨f, _, final, all⟩ := through consumed ⟨nofun, fun item yes => by cases item <;> exact Bool.noConfusion yes, fun t mt n mn => by cases List.mem_singleton.mp mt; cases mn⟩
   refine ⟨used, split, ?_⟩
@@ -40,10 +40,7 @@ theorem policy_answered {domain id work denial E ready rest} (kind : work = .Han
     rcases kind with rfl | rfl <;> cases e <;> dsimp only [TaskFor] at h
     all_goals first
       | cases h; done
-      | rcases h with ⟨⟨rfl, rev⟩, ⟨yes, _⟩ | ⟨_, h⟩⟩ | ⟨_, h⟩
-        · rw [← revision, ← rev, ← yes]; exact me
-        · cases h
-        · cases h
+      | obtain ⟨rfl, rev, rfl, _⟩ := h.passed; rw [← revision, ← rev]; exact me
 
 /-- What the plan's checks satisfy, each declared permission that applies to the request satisfies. -/
 theorem declared_requires {msg : request.Message} {under : alias.Aliases} {plan : request.Plan} {cat : descriptor.Catalog} {base}
@@ -77,8 +74,8 @@ def Declared (s : server.Server) (a : server.Authority) (call : request.Call) (a
 def Proven (s : server.Server) (a : server.Authority) (call : request.Call) (aliases : Mappings) (used : List Evidence) (ready : Ready) (m : descriptor.Method) : Prop :=
   match m.disposition with
   | .Unimplemented => False
-  | .Undeclared => Evidence.Policy m.rpc a.revision true ∈ used
-  | .HandlerPolicy name => Evidence.Policy name a.revision true ∈ used
+  | .Undeclared => Evidence.Policy m.rpc a.revision .Allowed ∈ used
+  | .HandlerPolicy name => Evidence.Policy name a.revision .Allowed ∈ used
   | .Requirements => Declared s a call aliases used ready m
 
 /-- Binding marks every check whose name cannot exist. -/

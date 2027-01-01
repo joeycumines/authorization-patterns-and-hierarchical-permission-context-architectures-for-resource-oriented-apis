@@ -1,0 +1,2 @@
+policy::expand::PolicyError::Display::fmt InvalidPrivacy []
+= (pair (Ok unit) ["private rule violates the disclosure policy"])

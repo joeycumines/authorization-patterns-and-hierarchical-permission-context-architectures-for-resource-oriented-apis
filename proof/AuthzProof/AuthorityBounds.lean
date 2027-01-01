@@ -13,18 +13,18 @@ structure AuthorityFits (a : server.Authority) : Prop where
   rules : a.rules.val.length ≤ Storage.userEnd
   alerts : a.alerts.val.length ≤ AlertMax
 
-private theorem session_slots {p c who cred direct stored grants final}
-    (mem : CoResident p c who cred grants direct)
+private theorem session_slots {p c who cred own direct stored grants final}
+    (mem : CoResident p c who cred own grants direct)
     (keys : c.keys.val.length ≤ Storage.userEnd)
-    (start : Stored p c who cred (.Ok stored))
-    (history : Session p c who cred direct (alloc.vec.Vec.new _,stored) grants (.Ok final)) :
+    (start : Stored p (p.ceilings.val ++ own) c who cred (.Ok stored))
+    (history : Session p (p.ceilings.val ++ own) c who cred direct (alloc.vec.Vec.new _,stored) grants (.Ok final)) :
     final.2.val.length = stored.val.length + grants.length ∧
       final.1.val.length ≤ Storage.userEnd + Storage.userEnd := by
   suffices aux : ∀ {pre xs state}, grants = pre ++ xs →
-      Session p c who cred direct (alloc.vec.Vec.new _,stored) pre (.Ok state) →
+      Session p (p.ceilings.val ++ own) c who cred direct (alloc.vec.Vec.new _,stored) pre (.Ok state) →
       state.1.val.length ≤ KeyCells state.2 →
       state.1.val.length ≤ Storage.userEnd + Storage.userEnd →
-      Session p c who cred direct state xs (.Ok final) →
+      Session p (p.ceilings.val ++ own) c who cred direct state xs (.Ok final) →
       final.2.val.length = state.2.val.length + xs.length ∧
         final.1.val.length ≤ Storage.userEnd + Storage.userEnd from
     aux (pre := []) rfl (.nil rfl) (Nat.zero_le _) (Nat.zero_le _) history

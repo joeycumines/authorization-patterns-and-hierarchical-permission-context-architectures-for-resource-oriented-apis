@@ -32,7 +32,7 @@ def handlers : server.Handlers := ⟨nil,nil,one t%"suite.v1.WidgetService/Searc
 
 def seconds (n : Nat) : freshness.Timestamp := ⟨UScalar.hcast .I64 (UScalar.wrap .U64 n),⟨0,by decide⟩⟩
 def now := seconds 1000
-def snapshot (token : Str) : context.Snapshot := ⟨⟨token,none⟩,seconds 2000,seconds 1500⟩
+def snapshot (token : Str) : context.Snapshot := ⟨⟨token,.Current none⟩,seconds 2000,seconds 1500⟩
 def updateRpc := t%"suite.v1.WidgetService/UpdateWidget"
 def updateBody := b%"\x0a\x25\x0a\x1ecompanies/A/teams/B/widgets/w1\x12\x03New\x12\x0e\x0a\x0cdisplay_name"
 
@@ -112,14 +112,16 @@ def askedOnce : client.Client := {initial with issued := ⟨1,by decide⟩}
 def ticket (number : Std.U64) (floor : Option Str) : client.Ticket :=
   ⟨t%"widgets.example",t%"session-1",number,.ScopedClaims,floor,.Multi⟩
 def stamp (token : Str) : context.Stamp := ⟨t%"widgets.example",Suite.expectedTag,t%"alice/1",token,seconds 1500⟩
-def reply (token : Str) (publication : Std.U64) (sets : Slice context.KeySet) (c : context.Context) : Reply :=
-  .Ok ⟨⟨stamp token,.ScopedClaims,sets,one c,⟨0,by decide⟩⟩,nil,t%"alice",seconds 2000,publication⟩
+/-- The projection computed the only context, and names no inputs that another session could reuse it for. -/
+def computed (response : context.Response) : Reply := .Ok ⟨response,nil,t%"",one ⟨0,by decide⟩,seconds 2000⟩
+def reply (token : Str) (sets : Slice context.KeySet) (c : context.Context) : Reply :=
+  computed ⟨stamp token,.ScopedClaims,sets,one c,⟨0,by decide⟩⟩
 def claim (kind : context.Kind) (scope : name.Name) (holes : Slice name.Name) (key : Str) : client.Claim :=
   ⟨key,kind,⟨scope,holes⟩⟩
 def frame (slot : Nat) (token : Str) (anchor : name.Name) (claims : Slice client.Claim) (fits : slot < UScalarTy.U64.size := by decide) : client.Frame :=
   ⟨⟨slot,fits⟩,stamp token,.ScopedClaims,one ⟨anchor,claims⟩⟩
 
-def grantedReply : Reply := reply t%"t1" ⟨0,by decide⟩
+def grantedReply : Reply := reply t%"t1"
   ⟨[⟨⟨1,by decide⟩,⟨held,by change 3 < UScalarTy.Usize.size; decide⟩⟩,
     ⟨⟨2,by decide⟩,⟨unheld,by change 11 < UScalarTy.Usize.size; decide⟩⟩],by change 2 < UScalarTy.Usize.size; decide⟩
   ⟨root,one root,⟨[⟨.Root,⟨1,by decide⟩,.Deny,one (.Resource team)⟩,
@@ -143,7 +145,7 @@ def denied : server.Status :=
     t%"widgets.update" t%"companies/A/teams/B/widgets/w1"),t%"widgets.example",nil⟩
 def cleared : client.Client := {loaded with invalid_through := ⟨1,by decide⟩, history := nil}
 def askedAgain : client.Client := {cleared with issued := ⟨2,by decide⟩}
-def narrowedReply : Reply := reply t%"t2" ⟨1,by decide⟩
+def narrowedReply : Reply := reply t%"t2"
   ⟨[⟨⟨1,by decide⟩,one t%"widgets.get"⟩,⟨⟨2,by decide⟩,⟨lost,by change 10 < UScalarTy.Usize.size; decide⟩⟩],
     by change 2 < UScalarTy.Usize.size; decide⟩
   ⟨widget,one widget,⟨[⟨.Resource widget,⟨1,by decide⟩,.Allow,nil⟩,
@@ -193,7 +195,7 @@ def document (bindings : Slice policy.document.Assignment) : policy.document.Pol
 def active := document ⟨[viewer,writer,closed],by change 3 < UScalarTy.Usize.size; decide⟩
 def revoked := document ⟨[viewer,closed],by change 2 < UScalarTy.Usize.size; decide⟩
 def noHandlers : server.Handlers := ⟨nil,nil,nil,nil,nil,nil⟩
-def at_ (token : Str) : context.Snapshot := ⟨⟨token,none⟩,seconds 2000,seconds 2000⟩
+def at_ (token : Str) : context.Snapshot := ⟨⟨token,.Current none⟩,seconds 2000,seconds 2000⟩
 def token1 := t%"v1:auth:1:1"
 def token2 := t%"v1:auth:1:2"
 def token3 := t%"v1:auth:1:3"
@@ -295,9 +297,9 @@ def sent (anchor : name.Name) (profile : context.Profile) (floor : Option Str) (
   (⟨t%"widgets.example",one anchor,profile,floor⟩,
     ⟨t%"widgets.example",t%"session-1",number n,profile,floor,.Multi⟩)
 def stampOf (token : Str) : context.Stamp := ⟨t%"widgets.example",tag,t%"alice/session-1",token,seconds 2000⟩
-def told (token : Str) (publication : Std.U64) (profile : context.Profile) (sets : Slice context.KeySet) (anchor : name.Name)
+def told (token : Str) (profile : context.Profile) (sets : Slice context.KeySet) (anchor : name.Name)
     (claims : Slice context.Group) : Reply :=
-  .Ok ⟨⟨stampOf token,profile,sets,one ⟨anchor,one anchor,claims,false⟩,⟨0,by decide⟩⟩,nil,t%"alice",seconds 2000,publication⟩
+  computed ⟨stampOf token,profile,sets,one ⟨anchor,one anchor,claims,false⟩,⟨0,by decide⟩⟩
 def learned (slot : Nat) (token : Str) (profile : context.Profile) (anchor : name.Name) (claims : Slice client.Claim) (fits : slot < UScalarTy.U64.size := by decide) : client.Frame :=
   ⟨⟨slot,fits⟩,stampOf token,profile,one ⟨anchor,claims⟩⟩
 def two {α : Type} (x y : α) : Slice α := ⟨[x,y],by change 2 < UScalarTy.Usize.size; decide⟩
@@ -326,20 +328,20 @@ def threeFrames : Slice client.Frame := ⟨[frame1,frame2,frame3],by change 3 < 
 
 def expected : Story := .done
   ⟨sent root .GrantShaped none 1,fresh 1,
-    told token1 (number 0) .GrantShaped (one (set 1 writes)) root (one (group team 1 .Allow)),
+    told token1 .GrantShaped (one (set 1 writes)) root (one (group team 1 .Allow)),
     accepted,holding 1 0 token1 (one frame1)⟩
   (one (usable updateRpc t%"widgets.update"))
   ⟨sent team .ScopedClaims (some token1) 2,holding 2 0 token1 (one frame1),
-    told token2 (number 0) .ScopedClaims (one (set 1 every)) team (one (group team 1 .Allow)),
+    told token2 .ScopedClaims (one (set 1 every)) team (one (group team 1 .Allow)),
     accepted,holding 2 0 token2 (two frame1 frame2)⟩
   ⟨[getRpc,listRpc,updateRpc],by change 3 < UScalarTy.Usize.size; decide⟩ (.Ok (.Atomic .Allow))
   ⟨sent teamC .ScopedClaims (some token2) 3,holding 3 0 token2 (two frame1 frame2),
-    told token3 (number 0) .ScopedClaims (one (set 1 every)) teamC (one (group teamC 1 .Deny)),
+    told token3 .ScopedClaims (one (set 1 every)) teamC (one (group teamC 1 .Deny)),
     accepted,holding 3 0 token3 threeFrames⟩
   (.Ok (.Atomic .DenyPolicy)) (.Err denied) (.Ok (.Atomic .Allow))
   (holding 3 3 token3 nil) (.Ok (.Atomic .Unloaded))
   ⟨sent team .ScopedClaims (some token3) 4,holding 4 3 token3 nil,
-    told token4 (number 1) .ScopedClaims (two (set 1 readKeys) (set 2 writes)) team (two (group team 1 .Allow) (group team 2 .Deny)),
+    told token4 .ScopedClaims (two (set 1 readKeys) (set 2 writes)) team (two (group team 1 .Allow) (group team 2 .Deny)),
     accepted,holding 4 3 token4 (one frame4)⟩
   (two getRpc listRpc) (.Ok (.Atomic .DenyPolicy))
 
@@ -358,7 +360,7 @@ def asked (service : Option Str) (query : context.Query) : Result (Except policy
     match ← server.Caller.new ⟨t%"alice",t%"alice/session-1"⟩ with
     | .Err e => return .error e
     | .Ok alice =>
-      return .ok (← server.Server.query_permission_contexts srv alice query ⟨⟨t%"t",none⟩,now,now⟩)
+      return .ok (← server.Server.query_permission_contexts srv alice query ⟨⟨t%"t",.Current none⟩,now,now⟩)
 def rootQuery : context.Query := ⟨t%"widgets.example",one root,.ScopedClaims,none⟩
 def nameless : Result (List (Except policy.expand.PolicyError Reply)) := do
   return [← asked none ⟨t%"",nil,.GrantShaped,none⟩,← asked none rootQuery]
@@ -366,7 +368,7 @@ def ungranted := asked (some t%"widgets.example") rootQuery
 /-- The digest is of the service name and three empty lists: `01 00 0f widgets.example 00 00 00`. -/
 def ungrantedReply : Reply := .Ok
   ⟨⟨⟨t%"widgets.example",t%"\"e2715baabf5c73958866dd43ffdbcaa49a6342d1703968dd2297698e62c3f593\"",t%"alice/session-1",t%"t",now⟩,
-    .GrantShaped,nil,one ⟨root,one root,nil,false⟩,⟨0,by decide⟩⟩,nil,t%"alice",now,⟨0,by decide⟩⟩
+    .GrantShaped,nil,one ⟨root,one root,nil,false⟩,⟨0,by decide⟩⟩,nil,t%"",one ⟨0,by decide⟩,now⟩
 
 kernel_reduction walkthrough : execution = .ok expected
 kernel_reduction teams_story : Teams.story = .ok Teams.expected

@@ -368,7 +368,7 @@ kernel_reduction reuse : reused = .ok (some [true,true,false])
 def fences : Result (Option (Str × Std.U64 × Std.U64 × List Bool × List Bool)) := do
   match ← freshness.Revision.new t%"auth" ⟨2,by decide⟩ ⟨7,by decide⟩,← freshness.Source.current t%"t1" with
   | .Ok r,.Ok only =>
-    match ← freshness.Source.impl.replica r ⟨2,by decide⟩ .Active with
+    match ← freshness.Source.replica r ⟨2,by decide⟩ .Active with
     | .Err _ => return none
     | .Ok replica =>
       let mine := t%"v1:auth:2:7"

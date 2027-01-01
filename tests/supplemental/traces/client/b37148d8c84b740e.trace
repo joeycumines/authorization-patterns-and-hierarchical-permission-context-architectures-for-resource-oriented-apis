@@ -1,0 +1,54 @@
+client::Client::from_descriptors @"widgets.pb" "widgets.v1.Missing" (AuthzExtensions 51001 51002 (some 51003)) Core "s1" Single
+= (Err (Descriptors MissingService))
+descriptor::Catalog::interpret @"widgets.pb" "widgets.v1.WidgetService"
+= (Ok #0)
+client::Client::new #0 "s1" Multi
+= (Ok #1)
+client::Client::dispatch_root !1
+= (Ok (pair (Query "widgets.example" [(Name "" [])] GrantShaped none) #2))
+client::Client::subject_context #1
+= none
+client::Client::loaded_etag #1
+= none
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "" [])
+= none
+client::Client::subject_context #1
+= none
+client::Client::loaded_etag #1
+= none
+client::Advice::discover (client::Client::at #1 (Timestamp 50 0)) Unrestricted
+= []
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "" [])
+= none
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])
+= none
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets" ["companies" "A" "teams" "B" "widgets"])
+= none
+client::Delivery::Clone::clone (Typed (Response (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0)) GrantShaped [(KeySet 1 ["widgets.get"])] [(Context (Name "" []) [(Name "" [])] [(Group Root 1 Allow []) (Group Root 1 Allow [])] false)] 0))
+= (Typed (Response (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0)) GrantShaped [(KeySet 1 ["widgets.get"])] [(Context (Name "" []) [(Name "" [])] [(Group Root 1 Allow []) (Group Root 1 Allow [])] false)] 0))
+client::Client::finish !1 #2 (Typed (Response (Stamp "widgets.example" "e1" "alice" "t1" (Timestamp 100 0)) GrantShaped [(KeySet 1 ["widgets.get"])] [(Context (Name "" []) [(Name "" [])] [(Group Root 1 Allow []) (Group Root 1 Allow [])] false)] 0)) (Timestamp 100 0)
+= (Rejected Expired)
+client::Client::subject_context #1
+= none
+client::Client::loaded_etag #1
+= none
+client::Advice::discover (client::Client::at #1 (Timestamp 50 0)) Unrestricted
+= []
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "" [])
+= none
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])
+= none
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "companies/A/teams/B/widgets" ["companies" "A" "teams" "B" "widgets"])
+= none
+client::Receipt::accepted (Rejected Expired)
+= false
+client::Receipt::discarded_contexts (Rejected Expired)
+= 0
+client::Receipt::refresh (Rejected Expired)
+= None
+client::Client::subject_context #1
+= none
+client::Client::loaded_etag #1
+= none
+client::Advice::allowed_keys (client::Client::at #1 (Timestamp 50 0)) (Name "" [])
+= none

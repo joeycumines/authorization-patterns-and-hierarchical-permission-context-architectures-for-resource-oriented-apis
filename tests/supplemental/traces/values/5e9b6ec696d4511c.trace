@@ -1,0 +1,2 @@
+policy::Selector::class "a" Execute
+= (Selector (Exact "a") (Class Execute))

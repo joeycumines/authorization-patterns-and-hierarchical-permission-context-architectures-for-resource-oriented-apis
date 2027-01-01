@@ -1,0 +1,22 @@
+descriptor::Catalog::interpret @"suite.pb" "suite.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Direct
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] ["suite.v1.WidgetService/SearchWidgets"] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+&request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "suite.v1.WidgetService/BatchUpdateWidgets" Get "/v1/fixed" none
+= (Ok _)
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "suite.v1.WidgetService/BatchUpdateWidgets" Get "/v1/fixed" none) Get "/v1/fixed?updateMask=policy&allow_missing=true" "" []
+= (Ok (GatewayRequest (EncodedCall "suite.v1.WidgetService/BatchUpdateWidgets" ProtoJson "{\"updateMask\":\"policy\",\"allowMissing\":true}") []))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "suite.v1.WidgetService/BatchUpdateWidgets" ProtoJson "{\"requests\":[],\"updateMask\":\"policy\",\"allowMissing\":true}")
+= (Err (new #4 (Status PermissionDenied "Permission 'widgets.update' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.update" "" [] [])))
+request::EncodedCall::as_call (EncodedCall "suite.v1.WidgetService/BatchUpdateWidgets" ProtoJson "{\"updateMask\":\"policy\",\"allowMissing\":true}")
+= (Call "suite.v1.WidgetService/BatchUpdateWidgets" ProtoJson "{\"updateMask\":\"policy\",\"allowMissing\":true}")
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (request::EncodedCall::as_call (EncodedCall "suite.v1.WidgetService/BatchUpdateWidgets" ProtoJson "{\"updateMask\":\"policy\",\"allowMissing\":true}"))
+= (Err (new #5 (Status PermissionDenied "Permission 'widgets.update' denied (or the resource might not exist)." "PERMISSION_DENIED" "widgets.example" "widgets.update" "" [] [])))
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "suite.v1.WidgetService/BatchUpdateWidgets" Get "/v1/fixed" none) Get "/v1/fixed?updateMask=/policy&allow_missing=true" "" []
+= (Err MalformedBody)
+request::gateway::Gateway::normalize (request::gateway::Gateway::new (store::Store::catalog (server::Server::store #2)) "suite.v1.WidgetService/BatchUpdateWidgets" Get "/v1/fixed" none) Get "//v1/fixed?updateMask=policy&allow_missing=true" "null" []
+= (Err NoRoute)

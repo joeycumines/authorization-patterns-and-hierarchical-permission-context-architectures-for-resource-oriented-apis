@@ -1,0 +1,2 @@
+alias::Visibility::Debug::fmt Readable []
+= (pair (Ok unit) ["Readable"])

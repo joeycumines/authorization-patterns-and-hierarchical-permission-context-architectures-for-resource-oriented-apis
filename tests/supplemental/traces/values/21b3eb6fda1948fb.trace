@@ -1,6 +1,0 @@
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-descriptor::AccessClass::Debug::fmt Read [false true]
-= (pair (Err unit) ["Read"])

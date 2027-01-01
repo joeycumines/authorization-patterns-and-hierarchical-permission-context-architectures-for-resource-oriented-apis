@@ -2,7 +2,9 @@
 //! A binding remains one rule: expanding a class or role must not give
 //! each of its keys a separate chance to fail evaluation.
 
-use super::{Action, Ceiling, Effect, Grant, ResourceType, Rule, Selection, Selector};
+use super::{
+    Action, Ceiling, Effect, Grant, ResourceType, Rule, ScopedCeiling, Selection, Selector,
+};
 use super::{Assignment, Boundary, Policy, Recipient, Role};
 use crate::descriptor::geometry::{ceiling_type, lower_camel};
 use crate::descriptor::{Catalog, Key, Method, Permission, Standard, Target};
@@ -332,14 +334,6 @@ impl Policy {
         Ok(())
     }
 
-    fn validate_sites(&self, catalog: &Catalog) -> Checked<()> {
-        for site in self.ceilings.iter() {
-            catalog.scope(&site.scope)?;
-            site.ceiling.validate()?;
-        }
-        Ok(())
-    }
-
     fn validate_boundaries(&self, catalog: &Catalog) -> Checked<()> {
         for boundary in self.boundaries.iter() {
             if !boundary_level_ok(catalog, boundary) {
@@ -418,51 +412,19 @@ impl Policy {
         }
     }
 
-    fn permitted(&self, grant: &Grant, key: &Key, credential: &Ceiling) -> Checked<bool> {
-        let permission = &key.permission;
-        if grant.effect == Effect::Forbid {
-            return Ok(true);
-        }
-        if !credential.permits(permission) || !grant.ceiling.permits(permission) {
-            return Ok(false);
-        }
-        // Apply every ancestor limit first. Only a surviving key can
-        // conflict with a narrower site, regardless of declaration order.
-        if !self.survives(&grant.scope, permission) {
-            return Ok(false);
-        }
-        for site in self.ceilings.iter() {
-            if grant.scope.covers(&site.scope)
-                && !site.ceiling.permits(permission)
-                && key.reaches(&site.scope)
-            {
-                return Err(PolicyError::BroaderThanCeiling);
-            }
-        }
-        Ok(true)
-    }
-
-    fn survives(&self, scope: &Name, permission: &Permission) -> bool {
-        for site in self.ceilings.iter() {
-            if site.scope.covers(scope) && !site.ceiling.permits(permission) {
-                return false;
-            }
-        }
-        true
-    }
-
     fn expand(
         &self,
         catalog: &Catalog,
         grant: &Grant,
         credential: &Ceiling,
+        sites: &[ScopedCeiling],
         origin: usize,
     ) -> Checked<Rule> {
         let mut keys = Vec::new();
         for key in catalog.keys() {
             if key.reaches(&grant.scope)
                 && self.matches(grant, &key.permission)
-                && self.permitted(grant, key, credential)?
+                && permitted(grant, key, credential, sites)?
             {
                 keys.push(key.permission.key.clone());
             }
@@ -487,7 +449,10 @@ impl Policy {
         for key in catalog.keys() {
             if key.reaches(&grant.scope)
                 && self.matches(grant, &key.permission)
-                && matches!(self.permitted(grant, key, &Ceiling::Unrestricted), Ok(true))
+                && matches!(
+                    permitted(grant, key, &Ceiling::Unrestricted, &self.ceilings),
+                    Ok(true)
+                )
             {
                 return true;
             }
@@ -568,7 +533,10 @@ impl Policy {
         if grant.private || grant.predicate.is_some() || grant.may_error {
             return false;
         }
-        if !matches!(self.permitted(grant, key, &Ceiling::Unrestricted), Ok(true)) {
+        if !matches!(
+            permitted(grant, key, &Ceiling::Unrestricted, &self.ceilings),
+            Ok(true)
+        ) {
             return false;
         }
         match &assignment.recipient {
@@ -831,6 +799,57 @@ impl Policy {
     }
 }
 
+/// Every site must name a scope of this API, and hold no unknown entry.
+fn validate_sites(catalog: &Catalog, sites: &[ScopedCeiling]) -> Checked<()> {
+    for site in sites {
+        catalog.scope(&site.scope)?;
+        site.ceiling.validate()?;
+    }
+    Ok(())
+}
+
+/// Whether no site at or above this scope excludes the permission.
+fn survives(sites: &[ScopedCeiling], scope: &Name, permission: &Permission) -> bool {
+    for site in sites {
+        if site.scope.covers(scope) && !site.ceiling.permits(permission) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether a permit still grants this key under the credential's ceiling, its
+/// own, and every site at or above it. A site below it that excludes the key
+/// cannot narrow the permit, which is an error (§3.3).
+fn permitted(
+    grant: &Grant,
+    key: &Key,
+    credential: &Ceiling,
+    sites: &[ScopedCeiling],
+) -> Checked<bool> {
+    let permission = &key.permission;
+    if grant.effect == Effect::Forbid {
+        return Ok(true);
+    }
+    if !credential.permits(permission) || !grant.ceiling.permits(permission) {
+        return Ok(false);
+    }
+    // Apply every ancestor limit first. Only a surviving key can
+    // conflict with a narrower site, regardless of declaration order.
+    if !survives(sites, &grant.scope, permission) {
+        return Ok(false);
+    }
+    for site in sites {
+        if grant.scope.covers(&site.scope)
+            && !site.ceiling.permits(permission)
+            && key.reaches(&site.scope)
+        {
+            return Err(PolicyError::BroaderThanCeiling);
+        }
+    }
+    Ok(true)
+}
+
 fn check_assignment(
     catalog: &Catalog,
     policy: &Policy,
@@ -849,7 +868,13 @@ fn check_assignment(
     check_grant(catalog, policy, &assignment.grant, direct, true)?;
     // A broad role can also select root-only keys. Only K(g), the keys
     // that can actually bind at or below the site, form materialized rules.
-    let rule = policy.expand(catalog, &assignment.grant, &Ceiling::Unrestricted, 0)?;
+    let rule = policy.expand(
+        catalog,
+        &assignment.grant,
+        &Ceiling::Unrestricted,
+        &policy.ceilings,
+        0,
+    )?;
     policy.check_assignment_privacy(catalog, assignment, direct, &rule.keys)
 }
 
@@ -880,7 +905,7 @@ pub(crate) fn validate(catalog: &Catalog, policy: &Policy, direct: bool) -> Chec
         return Err(PolicyError::Capacity);
     }
     policy.validate_roles(catalog)?;
-    policy.validate_sites(catalog)?;
+    validate_sites(catalog, &policy.ceilings)?;
     // A boundary withholds claims that a direct projection would send (§3.5).
     if direct && !policy.boundaries.is_empty() {
         return Err(PolicyError::NotAdditive);
@@ -937,15 +962,16 @@ fn expanded(
     policy: &Policy,
     grant: &Grant,
     credential: &Ceiling,
+    sites: &[ScopedCeiling],
     origin: usize,
     alerts: &mut Vec<super::Alert>,
 ) -> Checked<Rule> {
-    let result = policy.expand(catalog, grant, credential, origin);
+    let result = policy.expand(catalog, grant, credential, sites, origin);
     if let Err(_) = &result {
         for key in catalog.keys() {
             if key.reaches(&grant.scope)
                 && policy.matches(grant, &key.permission)
-                && let Err(_) = policy.permitted(grant, key, credential)
+                && let Err(_) = permitted(grant, key, credential, sites)
             {
                 alerts.push(super::Alert {
                     kind: super::AlertKind::BroaderThanCeiling,
@@ -963,6 +989,7 @@ fn assigned(
     policy: &Policy,
     principal: &String,
     credential: &Ceiling,
+    sites: &[ScopedCeiling],
     alerts: &mut Vec<super::Alert>,
 ) -> Checked<Vec<Rule>> {
     let mut rules = Vec::new();
@@ -973,6 +1000,7 @@ fn assigned(
                 policy,
                 &assignment.grant,
                 credential,
+                sites,
                 rules.len(),
                 alerts,
             )?;
@@ -990,15 +1018,29 @@ pub(crate) fn effective_grants(
     policy: &Policy,
     principal: &String,
     credential: &Ceiling,
+    caller_sites: &[ScopedCeiling],
     grants: &[Grant],
     direct: bool,
     alerts: &mut Vec<super::Alert>,
 ) -> Checked<Vec<Rule>> {
     credential.validate()?;
-    let mut rules = assigned(catalog, policy, principal, credential, alerts)?;
+    validate_sites(catalog, caller_sites)?;
+    let mut sites = policy.ceilings.clone();
+    for site in caller_sites {
+        sites.push(site.clone());
+    }
+    let mut rules = assigned(catalog, policy, principal, credential, &sites, alerts)?;
     for grant in grants.iter() {
         check_grant(catalog, policy, grant, false, false)?;
-        let mut rule = expanded(catalog, policy, grant, credential, rules.len(), alerts)?;
+        let mut rule = expanded(
+            catalog,
+            policy,
+            grant,
+            credential,
+            &sites,
+            rules.len(),
+            alerts,
+        )?;
         rule.hidden = policy.is_private_for_subject(catalog, principal, grant, true);
         // Session grants are not durable policy writes. Keep every forbid
         // in the decision, withhold unsafe claims, and report the problem

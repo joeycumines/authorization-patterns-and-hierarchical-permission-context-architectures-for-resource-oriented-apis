@@ -30,11 +30,11 @@ theorem append {v : Slice α} {x : α} {g : Slice α → Result β} {V : β → 
   refine ⟨c,_,by rw [push];exact run,view,fun _ => ⟨?_,fun e => ⟨w,rfl,e⟩⟩⟩
   rintro ⟨t,eq,same⟩;rw [show t = w from Slice.val_inj eq] at same;exact same
 
-theorem expand_gives (p : Policy) (c : descriptor.Catalog) (g : policy.Grant) (cred : policy.Ceiling)
+theorem expand_gives (p : Policy) (sites : Slice policy.ScopedCeiling) (c : descriptor.Catalog) (g : policy.Grant) (cred : policy.Ceiling)
     (id : Std.Usize) :
-    Gives Eq (policy.expand.Policy.expand p c g cred id) (Expansion.Meaning p g cred c id) :=
-  of_iff (by obtain ⟨r,run,_⟩ := total_of_reach reach p g cred c id;exact ⟨r,run⟩)
-    (exact_of_reach reach p g cred c id)
+    Gives Eq (policy.expand.Policy.expand p c g cred sites id) (Expansion.Meaning p sites.val g cred c id) :=
+  of_iff (by obtain ⟨r,run,_⟩ := total_of_reach reach p sites g cred c id;exact ⟨r,run⟩)
+    (exact_of_reach reach p sites g cred c id)
 
 /-- Whether the principal may not learn that this rule exists. -/
 def Marks (p : Policy) (c : descriptor.Catalog) (principal : Str) (g : policy.Grant) (direct hidden : Bool) : Prop :=
@@ -50,27 +50,27 @@ def Direct : Recipient → Bool
   | .Subject _ => true
   | .Group _ => false
 
-def StoredStep (p : Policy) (c : descriptor.Catalog) (principal : Str) (cred : policy.Ceiling)
+def StoredStep (p : Policy) (sites : List policy.ScopedCeiling) (c : descriptor.Catalog) (principal : Str) (cred : policy.Ceiling)
     (v : Rules) (a : Assignment) : Checked Rules → Prop :=
   Pick (Member p principal a.recipient)
-    (Then (Expansion.Meaning p a.grant cred c v.len) fun rule o =>
+    (Then (Expansion.Meaning p sites a.grant cred c v.len) fun rule o =>
       ∃ hidden, Marks p c principal a.grant (Direct a.recipient) hidden ∧
         Append v {rule with hidden} o)
     (Accept v)
 
-def Stored (p : Policy) (c : descriptor.Catalog) (principal : Str) (cred : policy.Ceiling) :=
-  Goes (StoredStep p c principal cred) Accept (alloc.vec.Vec.new _) p.bindings.val
+def Stored (p : Policy) (sites : List policy.ScopedCeiling) (c : descriptor.Catalog) (principal : Str) (cred : policy.Ceiling) :=
+  Goes (StoredStep p sites c principal cred) Accept (alloc.vec.Vec.new _) p.bindings.val
 
-theorem stored_grows {p c who cred v a w} (step : StoredStep p c who cred v a (.Ok w)) :
+theorem stored_grows {p sites c who cred v a w} (step : StoredStep p sites c who cred v a (.Ok w)) :
     w.val.length ≤ v.val.length+1 := by
   rcases step with ⟨_,step⟩ | ⟨_,eq⟩
   · obtain ⟨_,_,_,_,_,eq,same⟩ := SchemaRules.Then.ok step
     cases same;simp [eq]
   cases eq;omega
 
-theorem stored_bound {p c who cred rules} (h : Stored p c who cred (.Ok rules)) :
+theorem stored_bound {p sites c who cred rules} (h : Stored p sites c who cred (.Ok rules)) :
     rules.val.length ≤ p.bindings.val.length := by
-  have inv : ∀ {xs v}, Goes (StoredStep p c who cred) Accept v xs (.Ok rules) →
+  have inv : ∀ {xs v}, Goes (StoredStep p sites c who cred) Accept v xs (.Ok rules) →
       rules.val.length ≤ v.val.length + xs.length := by
     intro xs
     induction xs with
@@ -130,31 +130,31 @@ def RecordRule (v : Rules) (r : policy.Rule) (alerts : Alerts) (out : Outcome) :
 def OverCeiling (g : policy.Grant) (k : descriptor.Key) : policy.Alert := ⟨k.permission.key,g.scope,.BroaderThanCeiling⟩
 
 open Classical in
-noncomputable def Overreach (p : Policy) (c : descriptor.Catalog) (g : policy.Grant) (cred : policy.Ceiling) : List policy.Alert :=
-  (c.keys.val.filter fun k => decide (UnsafeSite p g cred k)).map (OverCeiling g)
+noncomputable def Overreach (p : Policy) (sites : List policy.ScopedCeiling) (c : descriptor.Catalog) (g : policy.Grant) (cred : policy.Ceiling) : List policy.Alert :=
+  (c.keys.val.filter fun k => decide (UnsafeSite p sites g cred k)).map (OverCeiling g)
 
 /-- The next rule, or the fault with the reason for it. -/
-def Expands (p : Policy) (c : descriptor.Catalog) (g : policy.Grant) (cred : policy.Ceiling) (state : Acc)
+def Expands (p : Policy) (sites : List policy.ScopedCeiling) (c : descriptor.Catalog) (g : policy.Grant) (cred : policy.Ceiling) (state : Acc)
     (next : policy.Rule → Outcome → Prop) (out : Outcome) :=
-  ∃ result, Expansion.Meaning p g cred c state.2.len result ∧
+  ∃ result, Expansion.Meaning p sites g cred c state.2.len result ∧
     match result with
     | .Ok rule => next rule out
-    | .Err err => ∃ notes : Alerts, notes.val = state.1.val ++ Overreach p c g cred ∧ out = .Err (err,notes)
+    | .Err err => ∃ notes : Alerts, notes.val = state.1.val ++ Overreach p sites c g cred ∧ out = .Err (err,notes)
 
-theorem expands_ok {p c g cred state} {next : policy.Rule → Outcome → Prop} {final}
-    (h : Expands p c g cred state next (.Ok final)) :
-    ∃ r, Expansion.Meaning p g cred c state.2.len (.Ok r) ∧ next r (.Ok final) := by
+theorem expands_ok {p sites c g cred state} {next : policy.Rule → Outcome → Prop} {final}
+    (h : Expands p sites c g cred state next (.Ok final)) :
+    ∃ r, Expansion.Meaning p sites g cred c state.2.len (.Ok r) ∧ next r (.Ok final) := by
   obtain ⟨_ | _,made,h⟩ := h
   · exact ⟨_,made,h⟩
   obtain ⟨_,_,h⟩ := h
   cases h
 
 open Classical in
-private theorem over_ceiling (p : Policy) (g : policy.Grant) (cred : policy.Ceiling) (keys : List descriptor.Key) (notes : Alerts)
+private theorem over_ceiling (p : Policy) (sites : Slice policy.ScopedCeiling) (g : policy.Grant) (cred : policy.Ceiling) (keys : List descriptor.Key) (notes : Alerts)
     (room : notes.val.length + keys.length < UScalarTy.Usize.size) :
-    ∃ after : Alerts, policy.expand.expanded_loop ⟨keys⟩ p g cred notes = .ok after ∧
-      after.val = notes.val ++ (keys.filter fun k => decide (UnsafeSite p g cred k)).map (OverCeiling g) := by
-  let body := fun t : core.slice.iter.Iter descriptor.Key × Alerts => policy.expand.expanded_loop.body p g cred t.1 t.2
+    ∃ after : Alerts, policy.expand.expanded_loop ⟨keys⟩ p g cred sites notes = .ok after ∧
+      after.val = notes.val ++ (keys.filter fun k => decide (UnsafeSite p sites.val g cred k)).map (OverCeiling g) := by
+  let body := fun t : core.slice.iter.Iter descriptor.Key × Alerts => policy.expand.expanded_loop.body p g cred sites t.1 t.2
   change ∃ after : Alerts, loop body (⟨keys⟩,notes) = .ok after ∧ _
   induction keys generalizing notes with
   | nil => exact ⟨notes,rfl,by simp⟩
@@ -162,13 +162,13 @@ private theorem over_ceiling (p : Policy) (g : policy.Grant) (cred : policy.Ceil
     rw [List.length_cons] at room
     obtain ⟨b,bindable,domain⟩ := reach k g.scope
     obtain ⟨s,selected,action⟩ := Selection.grant p g k.permission
-    by_cases bad : UnsafeSite p g cred k
+    by_cases bad : UnsafeSite p sites.val g cred k
     · let mid : Alerts := ⟨notes.val ++ [OverCeiling g k],by simp;omega⟩
       have push : alloc.vec.Vec.push notes (OverCeiling g k) = .ok mid := alloc.vec.Vec.push_eq_ok_iff.mpr rfl
       have go : body (⟨k::keys⟩,notes) = .ok (.cont (⟨keys⟩,mid)) := by
         have yes := domain.mpr bad.1.1
         have chosen := action.mpr bad.1.2
-        rcases attenuation reach p g k cred with ⟨_,refused⟩ | ⟨no,_⟩ | ⟨_,no,_⟩
+        rcases attenuation reach sites g k cred with ⟨_,refused⟩ | ⟨no,_⟩ | ⟨_,no,_⟩
         · unfold OverCeiling at push
           simp [body,policy.expand.expanded_loop.body,bindable,selected,yes,chosen,refused,textClone,nameClone,push]
         · exact (no (.inr bad.2.1)).elim
@@ -182,7 +182,7 @@ private theorem over_ceiling (p : Policy) (g : policy.Grant) (cred : policy.Ceil
       cases s with
       | false => simp [body,policy.expand.expanded_loop.body,bindable,selected]
       | true =>
-        rcases attenuation reach p g k cred with ⟨over,_⟩ | ⟨_,drop⟩ | ⟨_,_,keep⟩
+        rcases attenuation reach sites g k cred with ⟨over,_⟩ | ⟨_,drop⟩ | ⟨_,_,keep⟩
         · exact (bad ⟨⟨domain.mp rfl,action.mp rfl⟩,over⟩).elim
         · simp [body,policy.expand.expanded_loop.body,bindable,selected,drop]
         · simp [body,policy.expand.expanded_loop.body,bindable,selected,keep]
@@ -190,49 +190,49 @@ private theorem over_ceiling (p : Policy) (g : policy.Grant) (cred : policy.Ceil
     exact ⟨out,(SchemaRules.iterate_step go).trans run,by simp [eq,bad]⟩
 
 /-- Go on from the rule, or stop with what the operator is told. -/
-theorem expanding {p c g cred} {state : Acc} (room : state.1.val.length + c.keys.val.length < UScalarTy.Usize.size)
+theorem expanding {p c g cred} {sites : Slice policy.ScopedCeiling} {state : Acc} (room : state.1.val.length + c.keys.val.length < UScalarTy.Usize.size)
     {next : policy.Rule → Outcome → Prop} {V : β → Outcome → Prop} {f : Checked policy.Rule × Alerts → Result β}
-    (on : ∀ r, Expansion.Meaning p g cred c state.2.len (.Ok r) → Gives V (f (.Ok r,state.1)) (next r))
+    (on : ∀ r, Expansion.Meaning p sites.val g cred c state.2.len (.Ok r) → Gives V (f (.Ok r,state.1)) (next r))
     (off : ∀ e notes, ∃ b, f (.Err e,notes) = .ok b ∧ V b (.Err (e,notes))) :
-    Gives V (policy.expand.expanded c p g cred state.2.len state.1 >>= f) (Expands p c g cred state next) := by
+    Gives V (policy.expand.expanded c p g cred sites state.2.len state.1 >>= f) (Expands p sites.val c g cred state next) := by
   unfold policy.expand.expanded
-  obtain ⟨r,_,run,rfl,only⟩ := expand_gives p c g cred state.2.len
+  obtain ⟨r,_,run,rfl,only⟩ := expand_gives p sites c g cred state.2.len
   conv => arg 3; ext; simp only [Expands,only,exists_eq_left]
   rw [run,bind_ok]
   cases r with
   | Ok r => exact on r ((only _).mpr rfl)
   | Err e =>
-    obtain ⟨after,told,eq⟩ := over_ceiling p g cred c.keys.val state.1 room
+    obtain ⟨after,told,eq⟩ := over_ceiling p sites g cred c.keys.val state.1 room
     obtain ⟨b,exec,view⟩ := off e after
     refine ⟨b,_,?_,view,fun out => ⟨?_,fun same => ⟨after,by rw [eq,Overreach],same⟩⟩⟩
-    · change (policy.expand.expanded_loop ⟨c.keys.val⟩ p g cred state.1 >>= fun alerts1 => .ok (.Err e,alerts1)) >>= f = _
+    · change (policy.expand.expanded_loop ⟨c.keys.val⟩ p g cred sites state.1 >>= fun alerts1 => .ok (.Err e,alerts1)) >>= f = _
       rw [told];exact exec
     · rintro ⟨notes,eq',same⟩
       rw [show notes = after from Slice.val_inj (eq'.trans eq.symm)] at same;exact same
 
-def AssignedStep (p : Policy) (c : descriptor.Catalog) (principal : Str) (cred : policy.Ceiling)
+def AssignedStep (p : Policy) (sites : List policy.ScopedCeiling) (c : descriptor.Catalog) (principal : Str) (cred : policy.Ceiling)
     (state : Acc) (a : Assignment) : Outcome → Prop :=
   Pick (Member p principal a.recipient)
-    (Expands p c a.grant cred state fun rule out =>
+    (Expands p sites c a.grant cred state fun rule out =>
       ∃ hidden, Marks p c principal a.grant (Direct a.recipient) hidden ∧
         RecordRule state.2 {rule with hidden} state.1 out)
     (· = .Ok state)
 
 /-- The stored rules, or the first fault in the stored grants with the reason for it. -/
-def Assigned (p : Policy) (c : descriptor.Catalog) (principal : Str) (cred : policy.Ceiling) (state : Acc) (xs : List Assignment) :
+def Assigned (p : Policy) (sites : List policy.ScopedCeiling) (c : descriptor.Catalog) (principal : Str) (cred : policy.Ceiling) (state : Acc) (xs : List Assignment) :
     Outcome → Prop :=
-  Goes (AssignedStep p c principal cred) (fun st o => o = .Ok st) state xs
+  Goes (AssignedStep p sites c principal cred) (fun st o => o = .Ok st) state xs
 
-theorem assigned_step_ok {p c who cred state a w} (h : AssignedStep p c who cred state a (.Ok w)) :
-    w.1 = state.1 ∧ StoredStep p c who cred state.2 a (.Ok w.2) := by
+theorem assigned_step_ok {p sites c who cred state a w} (h : AssignedStep p sites c who cred state a (.Ok w)) :
+    w.1 = state.1 ∧ StoredStep p sites c who cred state.2 a (.Ok w.2) := by
   rcases h with ⟨ours,h⟩ | ⟨other,same⟩
   · obtain ⟨r,made,hidden,marks,rules,eq,same⟩ := expands_ok h
     cases same
     exact ⟨rfl,.inl ⟨ours,.inl ⟨_,made,hidden,marks,rules,eq,rfl⟩⟩⟩
   · cases same;exact ⟨rfl,.inr ⟨other,rfl⟩⟩
 
-theorem assigned_ok {p c who cred state xs w} (h : Assigned p c who cred state xs (.Ok w)) :
-    w.1 = state.1 ∧ Goes (StoredStep p c who cred) Accept state.2 xs (.Ok w.2) := by
+theorem assigned_ok {p sites c who cred state xs w} (h : Assigned p sites c who cred state xs (.Ok w)) :
+    w.1 = state.1 ∧ Goes (StoredStep p sites c who cred) Accept state.2 xs (.Ok w.2) := by
   induction xs generalizing state with
   | nil => cases h with | nil eq => cases eq;exact ⟨rfl,.nil rfl⟩
   | cons x xs ih =>
@@ -242,8 +242,8 @@ theorem assigned_ok {p c who cred state xs w} (h : Assigned p c who cred state x
       obtain ⟨last,more⟩ := ih rest
       exact ⟨last.trans same,.on one more⟩
 
-theorem assigned_err {p c who cred state xs e} (h : Assigned p c who cred state xs (.Err e)) :
-    Goes (StoredStep p c who cred) Accept state.2 xs (.Err e.1) := by
+theorem assigned_err {p sites c who cred state xs e} (h : Assigned p sites c who cred state xs (.Err e)) :
+    Goes (StoredStep p sites c who cred) Accept state.2 xs (.Err e.1) := by
   induction xs generalizing state with
   | nil => cases h with | nil eq => cases eq
   | cons x xs ih =>
@@ -271,16 +271,16 @@ theorem recorded {α : Type} {v : Rules} {r : policy.Rule} {alerts : Alerts} {re
   rintro ⟨t,eq,same⟩
   rw [show t = w from Slice.val_inj eq] at same;exact same
 
-private abbrev assignedBody (c : descriptor.Catalog) (p : Policy) (principal : Str) (cred : policy.Ceiling)
+private abbrev assignedBody (c : descriptor.Catalog) (p : Policy) (sites : Slice policy.ScopedCeiling) (principal : Str) (cred : policy.Ceiling)
     (t : core.slice.iter.Iter Assignment × Acc) :=
   policy.expand.assigned_loop.body c p.roles p.bindings p.memberships p.boundaries p.visible_parents
-    p.ceilings p.as_written_types principal cred t.1 t.2.1 t.2.2
+    p.ceilings p.as_written_types principal cred sites t.1 t.2.1 t.2.2
 
-theorem assigned_gives {p} (valid : ScopeNames p) (c : descriptor.Catalog)
+theorem assigned_gives {p} (valid : ScopeNames p) (sites : Slice policy.ScopedCeiling) (c : descriptor.Catalog)
     (principal : Str) (cred : policy.Ceiling) (notes : Alerts) (room : notes.val.length + c.keys.val.length < UScalarTy.Usize.size) :
-    Gives Observed (policy.expand.assigned c p principal cred notes)
-      (Assigned p c principal cred (notes,alloc.vec.Vec.new _) p.bindings.val) := by
-  refine each (body := assignedBody c p principal cred) (V := Observed) (step := AssignedStep p c principal cred)
+    Gives Observed (policy.expand.assigned c p principal cred sites notes)
+      (Assigned p sites.val c principal cred (notes,alloc.vec.Vec.new _) p.bindings.val) := by
+  refine each (body := assignedBody c p sites principal cred) (V := Observed) (step := AssignedStep p sites.val c principal cred)
     (stop := fun st o => o = .Ok st) (fun xs v => v.2.val.length + xs.length < UScalarTy.Usize.size ∧ v.1 = notes ∧ xs ⊆ p.bindings.val)
     (fun _ _ => ret (.done .success)) (fun a xs v h => ⟨?_,?_⟩) p.bindings.val (notes,alloc.vec.Vec.new _)
     ⟨by simpa using p.bindings.bound,rfl,fun _ h => h⟩

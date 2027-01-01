@@ -367,7 +367,7 @@ theorem numbered {told n} (forms : alloc.vec.Vec Form) (keys : alloc.vec.Vec (al
     · rw [ec]
       have old (m : x ∈ out.val) : x ∈ sets.val ∨ ∃ c ∈ claims.val ++ [(⟨s, id, k, v⟩ : context.Group)], c.key_set = x.id :=
         (used x m).imp_right fun ⟨c, mc, e⟩ => ⟨c, List.mem_append_left _ mc, e⟩
-      rcases grew with rfl | ⟨y, e, ey⟩
+      rcases grew with rfl | ⟨y, e, ey, _⟩
       · exact old m
       · rw [e] at m
         rcases List.mem_append.mp m with m | m
@@ -390,7 +390,8 @@ theorem project_context_exact (catalog : descriptor.Catalog) (rules : Slice poli
       Described catalog rules.val boundaries anchor profile budget out.val c ∧ c.requested_anchors = requested ∧
       Table out.val ∧ sets.val <+: out.val ∧
       out.val.length ≤ sets.val.length + catalog.keys.val.length * (rules.val.length + 1) ∧
-      ∀ s ∈ out.val, s ∈ sets.val ∨ ∃ g ∈ c.claims.val, g.key_set = s.id := by
+      (∀ s ∈ out.val, s ∈ sets.val ∨ ∃ g ∈ c.claims.val, g.key_set = s.id) ∧
+      c.claims.val.length ≤ catalog.keys.val.length * (rules.val.length + 1) := by
   obtain ⟨region, _, rr, same, rl⟩ := Enforcement.exactly anchor
   have here := (rl region).mpr same
   obtain ⟨⟨fs, ks, omitted⟩, r0, g, om⟩ := swept (boundaries := boundaries) (profile := profile) (budget := budget)
@@ -399,7 +400,8 @@ theorem project_context_exact (catalog : descriptor.Catalog) (rules : Slice poli
   have copy : alloc.slice.Slice.to_vec name.Name.Insts.CoreCloneClone requested = .ok requested :=
     alloc.vec.CloneVec.clone_eq_self_iff.mpr fun n _ => nameClone n
   have ks_ : descriptor.Catalog.impl.keys catalog = .ok catalog.keys := rfl
-  refine ⟨⟨anchor, requested, claims, omitted⟩, out, ?_, ⟨rfl, om, shapes ▸ g.once, named, fun k f h => ?_⟩, rfl, tab, ext, few, used⟩
+  refine ⟨⟨anchor, requested, claims, omitted⟩, out, ?_, ⟨rfl, om, shapes ▸ g.once, named, fun k f h => ?_⟩, rfl, tab, ext, few, used,
+    by rw [← List.length_map (f := shape), shapes]; exact g.size⟩
   · unfold context.project_context
     simp only [rr, ks_, core.slice.Slice.iter, r0, r1, nameClone, copy, bind_ok]
   · obtain ⟨c, m, e⟩ := List.mem_map.mp (shapes ▸ g.all k f h)

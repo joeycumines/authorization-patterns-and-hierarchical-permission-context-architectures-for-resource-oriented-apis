@@ -1,5 +1,7 @@
 use authz::Name;
 mod delegation;
+mod polling;
+mod sessions;
 use authz::client::{Client, Offer, RefreshAction, Retention, Verdict};
 use authz::context::{Profile, Projection as ContextProjection, Snapshot};
 use authz::descriptor::{AccessClass, Catalog};
@@ -205,6 +207,8 @@ fn offer_is(client: &Client, call: Call<'_>, verdict: Verdict, now: Timestamp) -
 
 fn main() -> Result<(), Status> {
     delegation::run();
+    polling::run();
+    sessions::run(&suite_server(true), SUITE_BYTES, SUITE_SERVICE);
     // Capability diff: adding ListWidgets must show up for existing roles
     // before deploying the new descriptors.
     let previous = Catalog::interpret(

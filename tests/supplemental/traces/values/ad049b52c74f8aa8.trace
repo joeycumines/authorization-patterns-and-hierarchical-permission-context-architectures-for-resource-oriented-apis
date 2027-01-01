@@ -1,0 +1,2 @@
+policy::Selector::class "a" Read
+= (Selector (Exact "a") (Class Read))

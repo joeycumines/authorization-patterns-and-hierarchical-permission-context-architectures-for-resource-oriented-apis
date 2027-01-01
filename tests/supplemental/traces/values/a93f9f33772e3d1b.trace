@@ -1,4 +1,0 @@
-policy::Selector::class "a" Read
-= (Selector (Exact "a") (Class Read))
-descriptor::register::module::Module::Clone::clone (Module [(Api none [])] [(Place "a" []) (Place "a" []) (Place "a" [])] [])
-= (Module [(Api none [])] [(Place "a" []) (Place "a" []) (Place "a" [])] [])

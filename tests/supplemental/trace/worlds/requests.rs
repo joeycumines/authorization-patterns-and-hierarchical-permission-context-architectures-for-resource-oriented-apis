@@ -221,7 +221,10 @@ pub fn body(
     let args = [text(&request.rpc), Val::Bytes(content)];
     let made = session.call(&format!("request::Call::{constructor}"), args);
     assert_eq!(made, whole, "a constructor makes another call");
-    session.call("request::Call::Clone::clone", [made]);
+    session.call("request::Call::Clone::clone", [made.clone()]);
+    let owned = session.call("request::Call::to_encoded", [made]);
+    let copy = session.call("request::EncodedCall::Clone::clone", [owned.clone()]);
+    assert_eq!(copy, owned, "a copy is another call");
     let plain = authorize(session, pin, whole);
     let respelled = request.respelled(choices, encoding);
     let same = authorize(session, pin, respelled.clone());

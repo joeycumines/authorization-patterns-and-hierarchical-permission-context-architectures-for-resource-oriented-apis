@@ -1,11 +1,12 @@
 use authz::Name;
 use authz::context::{Profile, Projection};
 use authz::descriptor::{AccessClass, Catalog};
-use authz::policy::{Assignment, Boundary, Membership, Policy, Recipient, Role, VisibleParent};
+use authz::policy::{AlertKind, Assignment, Boundary, Membership, Policy, Recipient, Role};
 use authz::policy::{
-    Ceiling, ErrorPolicy, Grant, Limit, PolicyError, ResourceType, Selection, Selector,
+    Ceiling, ErrorPolicy, Grant, Limit, PolicyError, ResourceType, ScopedCeiling, Selection,
+    Selector, VisibleParent,
 };
-use authz::server::{Code, Handlers, Server, Step};
+use authz::server::{Caller, Code, Handlers, ResolvedGrants, Server, Step};
 use authz::store::Store;
 
 use crate::support::desc::*;
@@ -145,6 +146,146 @@ fn credential_and_scoped_ceilings_narrow_permits_and_reject_broader_grants() {
             Code::ServerFault,
             "{bad}"
         );
+    }
+}
+
+fn at(scope: &str) -> Name {
+    if scope.is_empty() {
+        Name::root()
+    } else {
+        nm(scope)
+    }
+}
+
+fn only(scope: &str, classes: &[AccessClass]) -> ScopedCeiling {
+    let limit = |class: &AccessClass| Limit {
+        resource: ResourceType::Any,
+        class: *class,
+    };
+    ScopedCeiling {
+        scope: at(scope),
+        ceiling: Ceiling::Restricted(classes.iter().map(limit).collect()),
+    }
+}
+
+/// A limit has the same effect whether the policy stores it or the session
+/// brings it, also when both do.
+#[test]
+fn a_session_ceiling_limits_like_a_stored_one() {
+    use AccessClass::{Read, Update};
+    let sites = [
+        vec![only("companies/A", &[Read])],
+        vec![only("companies/A", &[Update])],
+        vec![only("companies/A/teams/B", &[Read, Update])],
+        vec![only("companies/A/teams/B2", &[])],
+        vec![only("companies/A", &[Read, Update]), only(TEAM, &[Update])],
+        vec![only(CHILD, &[Read]), only("companies/A", &[Read])],
+        vec![only("companies/B", &[])],
+        vec![only("", &[Read]), only(TEAM, &[])],
+    ];
+    let (mut crossed, mut narrowed) = (0, 0);
+    for scope in ["", "companies/A", TEAM, CHILD] {
+        let policy = |stored: &[ScopedCeiling]| {
+            let mut policy = Policy::new();
+            let selectors = vec![read_selector(), class_selector(Update)];
+            policy.assign_subject("alice", permit(at(scope), selectors));
+            policy.ceilings = stored.to_vec();
+            policy
+        };
+        let make = |stored: &[ScopedCeiling]| {
+            let mode = Projection::Indexed {
+                maximum: Profile::ScopedClaims,
+                descendant_budget: None,
+            };
+            let store = Store::new(suite_catalog(), policy(stored), mode)?;
+            Server::register(store, suite_handlers(), ErrorPolicy::FailClosed)
+        };
+        let answers = |server: &Server, caller: &Caller| {
+            let pin = server.pin(caller, "r1").unwrap();
+            let query = query_for(&["companies/A"], Profile::ScopedClaims);
+            let reply = pin
+                .query_permission_contexts(&query, &snapshot_current("t", 9))
+                .unwrap();
+            let mut allowed = Vec::new();
+            for target in [CHILD, OTHER, "companies/B/teams/B/widgets/w1"] {
+                let update = suite_update_binary(target, false, &[]);
+                for call in [suite_get_call(target), call(SUITE_UPDATE, update)] {
+                    allowed.push(pin.authorize(call.as_call()).is_ok());
+                }
+            }
+            (reply.response().encode_protobuf(), allowed)
+        };
+        let open = make(&[]).unwrap();
+        for sites in &sites {
+            let session = caller().with_scoped_ceilings(sites.clone());
+            match make(sites) {
+                Ok(stored) => {
+                    let expected = answers(&stored, &caller());
+                    assert_eq!(answers(&open, &session), expected);
+                    assert_eq!(answers(&stored, &session), expected);
+                    narrowed += usize::from(expected != answers(&open, &caller()));
+                    let [first, rest @ ..] = &sites[..] else {
+                        unreachable!("no set is empty")
+                    };
+                    let Ok(half) = make(std::slice::from_ref(first)) else {
+                        continue;
+                    };
+                    let session = caller().with_scoped_ceilings(rest.to_vec());
+                    assert_eq!(answers(&half, &session), expected);
+                }
+                Err(error) => {
+                    assert_eq!(error, PolicyError::BroaderThanCeiling);
+                    let status = open.pin(&session, "r1").err().unwrap();
+                    assert_eq!(status.code(), Code::ServerFault);
+                    assert!(!status.alerts().is_empty());
+                    for alert in status.alerts() {
+                        assert_eq!(alert.kind(), AlertKind::BroaderThanCeiling);
+                        assert_eq!(alert.scope().as_str(), scope);
+                    }
+                    crossed += 1;
+                }
+            }
+        }
+    }
+    assert!(crossed > 5 && narrowed > 5, "{crossed} {narrowed}");
+}
+
+#[test]
+fn an_invalid_session_ceiling_fails_every_call() {
+    let server = server_with(get_catalog(), viewer_policy(Name::root()));
+    let unknown = ScopedCeiling {
+        scope: nm("companies/A"),
+        ceiling: Ceiling::Restricted(vec![Limit {
+            resource: ResourceType::Exact(text("Widget")),
+            class: AccessClass::Read,
+        }]),
+    };
+    // No resource of this API can be at or below the second scope.
+    for bad in [unknown, only("planets/A", &[AccessClass::Read])] {
+        let session = caller().with_scoped_ceilings(vec![bad]);
+        let status = server.pin(&session, "r1").err().unwrap();
+        assert_eq!(status.code(), Code::ServerFault);
+        assert!(status.alerts().is_empty());
+    }
+}
+
+/// §3.6 asks what the stored policy lets a caller see. So a narrow session
+/// reports nothing that its holder could not otherwise learn, and nothing new
+/// to the operator.
+#[test]
+fn a_session_ceiling_does_not_change_what_its_holder_may_be_told() {
+    let policy = viewer_policy(nm("companies/A"));
+    let server = indexed_server_with(suite_catalog(), policy, ErrorPolicy::FailClosed);
+    let suspended = forbid(nm(CHILD), vec![operation_selector("update")]);
+    let suspended = suspended.when("suspended").unwrap();
+    let caller = || caller().with_grants(ResolvedGrants::Supplement(vec![suspended.clone()]));
+    let site = only("companies/A", &[AccessClass::Update]);
+    for caller in [
+        caller(),
+        caller().with_ceiling(site.ceiling.clone()),
+        caller().with_scoped_ceilings(vec![site]),
+    ] {
+        assert!(server.pin(&caller, "r1").unwrap().alerts().is_empty());
     }
 }
 

@@ -1,4 +1,0 @@
-alias::Visibility::Clone::clone OwnResource
-= OwnResource
-client::ClientError::Clone::clone (Descriptors UnsupportedEdition)
-= (Descriptors UnsupportedEdition)

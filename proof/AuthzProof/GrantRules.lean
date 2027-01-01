@@ -53,7 +53,7 @@ def AddressOnly (m : descriptor.Method) : Prop :=
 /-- The grant leaves its holder a key at or below its scope, once every stored ceiling has narrowed it. The
     ceiling of a credential does not count: it applies to one request and not to stored policy. -/
 def GrantsAny (p : policy.document.Policy) (c : descriptor.Catalog) (g : policy.Grant) : Prop :=
-  ∃ k ∈ c.keys.val, Eligible p g k ∧ Kept p g .Unrestricted k ∧ ¬ Conflict p g .Unrestricted k
+  ∃ k ∈ c.keys.val, Eligible p g k ∧ Kept p.ceilings.val g .Unrestricted k ∧ ¬ Conflict p.ceilings.val g .Unrestricted k
 
 section
 variable (p : policy.document.Policy) (c : descriptor.Catalog) (subject : Str) (known : name.Name → Prop)
@@ -66,7 +66,7 @@ def Applies (key : descriptor.Key) (target : name.Name) (a : policy.document.Ass
     ceiling. One held through a group counts only from a strict ancestor the subject can already name. -/
 def Attests (candidate : name.Name) (key : descriptor.Key) (a : policy.document.Assignment) : Prop :=
   a.grant.private = false ∧ a.grant.predicate = none ∧ a.grant.may_error = false ∧
-    Kept p a.grant .Unrestricted key ∧ ¬ Conflict p a.grant .Unrestricted key ∧
+    Kept p.ceilings.val a.grant .Unrestricted key ∧ ¬ Conflict p.ceilings.val a.grant .Unrestricted key ∧
     ∀ g, a.recipient = .Group g → Covers a.grant.scope candidate ∧ a.grant.scope ≠ candidate ∧ known a.grant.scope
 
 /-- The subject holds `key` at `target`: some permit attests it and no forbid applies. -/

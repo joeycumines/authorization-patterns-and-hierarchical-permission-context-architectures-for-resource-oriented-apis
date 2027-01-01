@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Display::fmt (Diagnostic TooLarge (Place "a" [])) [false]
+= (pair (Err unit) ["a"])

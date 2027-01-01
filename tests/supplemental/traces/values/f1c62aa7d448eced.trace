@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic TooDeep (Place "a" []))
+= (Diagnostic TooDeep (Place "a" []))
