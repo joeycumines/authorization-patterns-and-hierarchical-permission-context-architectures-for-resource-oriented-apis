@@ -1,6 +1,7 @@
 # make/examples.mk: generated code for the programs under examples/, which all
 # serve or use the library API of tests/fixtures/library.proto, and for the
-# packages that they have in common. None of it is tracked.
+# packages that they have in common. None of it is tracked. What the TypeScript
+# packages need is made by ts.mk.
 
 EXAMPLES_DIR ?= $(PROJECT_ROOT)/examples
 
@@ -12,9 +13,9 @@ _examples_go = $(EXAMPLES_DIR)/go-server
 ##@ Example Targets
 
 .PHONY: examples.generate examples.clean
-examples.generate: $(_examples_go_core)/authzv1/.stamp $(_examples_go)/internal/gen/.stamp ## Generate the code that the examples need.
+examples.generate: $(_examples_go_core)/authzv1/.stamp $(_examples_go)/internal/gen/.stamp ts.generate ts.build ## Generate the code that the examples need.
 
-examples.clean: ## Remove the generated code of the examples.
+examples.clean: ts.clean ## Remove the generated code of the examples.
 	@rm -rf "$(_examples_go_core)/authzv1" "$(_examples_go)/internal/gen"
 
 $(_examples_go_core)/authzv1/.stamp: $(_examples_go_core)/buf.gen.yaml $(_examples_go_core)/go.mod $(_examples_go_core)/go.sum $(_examples_protos)

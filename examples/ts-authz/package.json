@@ -1,0 +1,32 @@
+{
+  "name": "authz-client",
+  "version": "0.1.0",
+  "description": "Says what a user may do on an API whose methods are declared with authz.v1 options",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    "types": "./dist/index.d.ts",
+    "default": "./dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check": "tsc --noEmit",
+    "test": "node --test 'test/**/*.test.ts'"
+  },
+  "peerDependencies": {
+    "@bufbuild/protobuf": "^2.17.0"
+  },
+  "devDependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@bufbuild/protoc-gen-es": "2.17.0",
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
+  }
+}

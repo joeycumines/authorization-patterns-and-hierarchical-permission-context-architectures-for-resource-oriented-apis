@@ -97,14 +97,16 @@ gains a method, an update, an upsert, a batch, a revocation and a refresh.
 
 ## Larger examples
 
-A library under [examples](examples) does what every service in Go would
-otherwise write for itself. An application on top of it has an API of its own
+Two libraries under [examples](examples) do what every service and every
+application would otherwise write for itself. Each has an application on top of
+it, and all of those share one API
 ([library.proto](tests/fixtures/library.proto)): a library with its branches,
 shelves and books.
 
 | Library | Application |
 | --- | --- |
 | [go-authz](examples/go-authz) puts an engine in Go, written from the specification, in front of every handler of a gRPC and HTTP server | [go-server](examples/go-server) |
+| [ts-authz](examples/ts-authz) tells a web page which calls its user can make, and keeps that current | [ts-client](examples/ts-client) |
 
 The server begins with a sign-in. One function turns what the identity provider
 has verified, such as a role in a branch, the plan that the branch pays for, a
@@ -112,7 +114,7 @@ second factor or the scopes of an agent, into the grants and ceilings of that
 caller. Calls and permission queries both use it.
 
 Run `gmake examples.generate` first, which generates their protobuf code.
-`gmake fuzz.behavior` then tries the server against the crate with random
+`gmake fuzz.behavior` then tries each of them against the crate with random
 policies, grants, rows, callers and requests.
 
 ## Background

@@ -101,6 +101,7 @@ include $(PROJECT_ROOT)/make/toolchain.mk
 include $(PROJECT_ROOT)/make/kernel.mk
 include $(PROJECT_ROOT)/make/proof.mk
 include $(PROJECT_ROOT)/make/spec.mk
+include $(PROJECT_ROOT)/make/ts.mk
 include $(PROJECT_ROOT)/make/examples.mk
 include $(PROJECT_ROOT)/make/fuzz.mk
 
@@ -112,12 +113,12 @@ _every_crate = $(RUST_TARGET_PREFIX)$1 $(addprefix $(RUST_TARGET_PREFIX)$1.,$(_e
 ##@ Project Targets
 
 .PHONY: all check release adopter fmt lint clean mostlyclean distclean
-all: $(call _every_crate,all) go.all proto-lint buf.plugin-check spec-check ## Build, lint and test Rust and Go plus schema/AIP and spec checks.
+all: $(call _every_crate,all) go.all ts.all proto-lint buf.plugin-check spec-check ## Build, lint and test Rust, Go and TypeScript plus schema/AIP and spec checks.
 check: all proof ## Complete uninstalled verification, including the Lake proof build.
 release: check toolchain.test proof.checks fuzz.limits fuzz.check fuzz.behavior ## Run all checks plus backend tests, closed kernel-reduction checks and the comparisons with the compiled translation and the other implementations.
 adopter: rust.bin-run.tests.adopter ## Build and run the outside adopter example.
 fmt: $(call _every_crate,fmt) go.fmt buf.format ## Format Rust, Go and protobuf sources.
-lint: $(call _every_crate,lint) go.lint proto-lint ## Run Rust and Go lint checks plus Buf/api-linter.
+lint: $(call _every_crate,lint) go.lint ts.check proto-lint ## Run Rust, Go and TypeScript lint checks plus Buf/api-linter.
 clean: rust.clean go.clean proof.clean spec.clean fixtures.clean fuzz.clean examples.clean ## Remove build outputs while retaining package caches.
 mostlyclean: rust.mostlyclean go.clean proof.mostlyclean spec.clean fuzz.mostlyclean ## Remove local reports and temporary proof/check outputs.
-distclean: rust.distclean go.clean proof.distclean spec.distclean fixtures.clean fuzz.distclean examples.clean ## Remove all generated state and downloaded dependencies.
+distclean: rust.distclean go.clean proof.distclean spec.distclean fixtures.clean fuzz.distclean ts.distclean examples.clean ## Remove all generated state and downloaded dependencies.

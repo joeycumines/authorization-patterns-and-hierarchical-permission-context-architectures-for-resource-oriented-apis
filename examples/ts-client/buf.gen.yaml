@@ -1,0 +1,8 @@
+# Run by `gmake examples.generate`, in the root of the repository.
+version: v2
+clean: true
+plugins:
+  - local: [node, examples/ts-client/node_modules/@bufbuild/protoc-gen-es/bin/protoc-gen-es]
+    out: src/gen
+    opt: [target=ts, import_extension=ts, erasable_syntax=true]
+    include_imports: true

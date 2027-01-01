@@ -52,7 +52,8 @@
 #
 #   gmake fuzz.behavior
 #   gmake fuzz.behavior.server.go FUZZ_SECONDS=600 FUZZ_SEED=1000
-#   gmake fuzz.behavior.server.go FUZZ_CASES=<file>
+#   gmake fuzz.behavior.both.go.ts
+#   gmake fuzz.behavior.client.ts FUZZ_CASES=<file>
 #
 # What fuzz/src/behavior/peer.rs says of the exchange is what a further server
 # or client has to do. Name it here with FUZZ_SERVER_CMD.<name> and
@@ -173,7 +174,9 @@ FUZZ_PEER_WORLDS.go ?= context_wire encodings fields gateway request_binary requ
 FUZZ_SERVERS ?= go
 FUZZ_SERVER_CMD.go ?= "$(FUZZ_OUT_DIR)/library-peer"
 FUZZ_SERVER_DEPS.go ?= fuzz.server-go
-FUZZ_CLIENTS ?=
+FUZZ_CLIENTS ?= ts
+FUZZ_CLIENT_CMD.ts ?= $(NODE) "$(EXAMPLES_DIR)/ts-client/src/peer.ts"
+FUZZ_CLIENT_DEPS.ts ?= ts.generate ts.build
 FUZZ_API ?= $(PROJECT_ROOT)/tests/fixtures/library.pb
 # The first random case, or the files of the cases to try instead.
 FUZZ_SEED ?= 1

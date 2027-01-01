@@ -1,0 +1,24 @@
+{
+  "name": "library-page",
+  "version": "0.1.0",
+  "description": "The page of a shelf, which shows only what its user may do",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --test 'test/**/*.test.ts'",
+    "start": "node src/main.ts"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "authz-client": "file:../ts-authz"
+  },
+  "devDependencies": {
+    "@bufbuild/protoc-gen-es": "2.17.0",
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
+  }
+}
