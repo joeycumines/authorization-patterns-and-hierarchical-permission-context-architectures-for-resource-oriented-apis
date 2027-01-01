@@ -22,6 +22,8 @@ struct Cause {
 /// The decision on one request, or on one item of a batch. A cause can be
 /// known before anything is refused. It then waits for a refusal to explain.
 pub(super) struct Verdict {
+    /// The request may delete a row that is absent already.
+    spares: bool,
     refused: bool,
     /// A row that the request names is absent.
     absent: bool,
@@ -32,13 +34,18 @@ pub(super) struct Verdict {
 }
 
 impl Verdict {
-    pub(super) fn open() -> Self {
+    pub(super) fn open(spares: bool) -> Self {
         Self {
+            spares,
             refused: false,
             absent: false,
             concealed: false,
             first: None,
         }
+    }
+
+    pub(super) fn spares(&self) -> bool {
+        self.spares
     }
 
     pub(super) fn is_refused(&self) -> bool {

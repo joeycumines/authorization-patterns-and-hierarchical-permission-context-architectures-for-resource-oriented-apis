@@ -20,7 +20,7 @@ private def demand : server.Obligation := .Read ⟨root, Vec.new _, Vec.new _⟩
 private def row : Task :=
   { TaskFor demand denied with
     needs := ⟨[⟨pb%"widgets.get", denied, some zero, server.verdict.MATCHED, zero, false, true, .Known⟩], by decide⟩ }
-private def denial_at (order : Std.Usize) : server.verdict.Verdict := ⟨true, false, false, some ⟨server.verdict.MATCHED, order, denied⟩⟩
+private def denial_at (order : Std.Usize) : server.verdict.Verdict := ⟨false, true, false, false, some ⟨server.verdict.MATCHED, order, denied⟩⟩
 private def policyTask := TaskFor (.HandlerPolicy pb%"owner") denied
 private def waiting : Pending :=
   { initial with

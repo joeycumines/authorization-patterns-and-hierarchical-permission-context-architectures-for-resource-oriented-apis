@@ -73,7 +73,7 @@ def BoundStandard (layout : StandardLayout) (s : Schema) (rpc : descriptor.schem
     (Then (WildcardVariables r vars.val) fun _ =>
       let fixed := WithVariables a vars
       let rules := StandardRequirements layout s rpc path input output r op fixed vars
-      Pick (op = .Delete) (Then (BoolField input pb%"allow_missing") fun _ => rules) rules)
+      Pick (op = .Delete ∨ op = .BatchDelete) (Then (BoolField input pb%"allow_missing") fun _ => rules) rules)
     (Refuse .InvalidWildcard)
 
 def StandardShape (layout : StandardLayout) (s : Schema) (rpc : descriptor.schema.Rpc)
@@ -112,10 +112,6 @@ structure LayoutLaws (layout : StandardLayout) (s : Schema) (svc : Service) (rpc
     let base := StandardBase rpc path op (WithVariables a vars) reqs writer
     Gives Eq (descriptor.register.Schema.read_batch s svc rpc base input output rs none vars)
       (layout.batch input output base vars)
-
-private theorem deletion (op : descriptor.Standard) :
-    ∃ b, descriptor.Standard.Insts.CoreCmpPartialEqStandard.eq op .Delete = .ok b ∧ (b = true ↔ op = .Delete) := by
-  cases op <;> first | exact ⟨false,rfl,by simp⟩ | exact ⟨true,rfl,by simp⟩
 
 private theorem reqs_append (a : descriptor.Address) (key : descriptor.Permission)
     (extra : Option descriptor.Requirement) :
@@ -186,7 +182,16 @@ theorem standard_gives {s : Schema} [NameTables.Indexed s] {svc : Service} {rpc 
         unfold WithVariables
         cases a.binding.per_item <;> simp [strings_copy]
       unfold bindVars
-      refine pick_test (deletion _) ?_ ?_
+      open_join controlled
+      let deletes := match a.operation with
+        | .Delete | .BatchDelete => true
+        | _ => false
+      have deletion : deletes = true ↔ a.operation = .Delete ∨ a.operation = .BatchDelete := by
+        unfold deletes; cases a.operation <;> simp
+      first | refine becomes (y := controlled deletes) ?_ ?_ | refine becomes (y := controlled (a.operation,deletes)) ?_ ?_
+      · clear_value controlled; unfold deletes; cases a.operation <;> rfl
+      unfold controlled
+      refine pick_iff deletion ?_ ?_
       case' refine_1 =>
         intro _
         refine known rfl (tries (bool_field_gives _ _) (fun _ _ => ?_) (by passes))

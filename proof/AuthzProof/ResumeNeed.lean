@@ -9,65 +9,6 @@ open alloc.vec (Vec)
 namespace AuthzProof.Enforcement
 open Grants Gives
 
-/-- The write names a resource that it creates if there is none. -/
-def Upserts (p : Pending) (item : Option Std.Usize) : Prop :=
-  p.kind = .Write ∧ match item with
-  | none => p.allow_missing = true
-  | some i => ∃ plan, p.plan = some plan ∧
-      Pick (∃ it, plan.items.val[i.val]? = some it ∧ it.address = none)
-        (fun _ => ∃ it, plan.items.val[i.val]? = some it ∧ DeclaresUpsert it.checks)
-        (fun _ => ∃ write, plan.writes.val[i.val]? = some write ∧ write.upsert = true) ()
-
-private theorem not_write (k : server.ReadKind) :
-    core.cmp.PartialEq.ne.trait_default server.ReadKind.Insts.CoreCmpPartialEqReadKind k .Write =
-      .ok (match k with | .Write => false | _ => true) := by cases k <;> rfl
-
-theorem upserts (p : Pending) (item : Option Std.Usize) :
-    Tests (Pending.upsert p item) (Upserts p item) := by
-  unfold Pending.upsert Upserts
-  rw [not_write, bind_ok]
-  cases kind : p.kind <;> first | exact ⟨false, rfl, by simp⟩ | skip
-  cases item with
-  | none => exact ⟨p.allow_missing, rfl, by simp⟩
-  | some i =>
-    cases selected : p.plan with
-    | none => exact ⟨false, rfl, by simp⟩
-    | some plan =>
-      have write : Tests (do
-          let writes ← request.Plan.impl.writes plan
-          let n := Slice.len writes
-          if i < n then do
-            let ws ← Slice.index_usize writes i
-            request.WriteSelection.impl.upsert ws
-          else Result.ok false) (∃ write, plan.writes.val[i.val]? = some write ∧ write.upsert = true) := by
-        by_cases lt : i.val < plan.writes.val.length
-        · have more : i < Slice.len plan.writes := by change i.val < (Slice.len plan.writes).val; simpa
-          simp [Tests, request.Plan.impl.writes, Vec.deref_eq, request.WriteSelection.impl.upsert,
-            more, Slice.index_usize_of_lt plan.writes i lt, List.getElem?_eq_getElem lt]
-        · have stop : ¬ i < Slice.len plan.writes := by
-            change ¬ i.val < (Slice.len plan.writes).val
-            simpa only [Slice.len_val] using lt
-          simp [Tests, request.Plan.impl.writes, Vec.deref_eq, stop,
-            List.getElem?_eq_none (Nat.le_of_not_gt lt)]
-      by_cases here : i.val < plan.items.val.length
-      · have more : i < Vec.len plan.items := by change i.val < (Vec.len plan.items).val; simpa
-        simp only [Bool.false_eq_true, ite_false, more, ite_true, Vec.index_usize_eq, Vec.deref_eq,
-          Slice.index_usize_of_lt plan.items i here, bind_ok]
-        cases address : plan.items.val[i.val].address with
-        | none =>
-          obtain ⟨b, run, means⟩ := declares_upsert plan.items.val[i.val].checks
-          exact ⟨b, by simpa [address, core.option.Option.is_none] using run, by
-            simp [means, Pick, List.getElem?_eq_getElem here, address]⟩
-        | some a =>
-          obtain ⟨b, run, means⟩ := write
-          exact ⟨b, by simpa [address, core.option.Option.is_none] using run, by
-            simp [means, Pick, List.getElem?_eq_getElem here, address]⟩
-      · have stop : ¬ i < Vec.len plan.items := by
-          change ¬ i.val < (Vec.len plan.items).val; simpa using here
-        obtain ⟨b, run, means⟩ := write
-        refine ⟨b, by simpa [stop] using run, ?_⟩
-        simp [means, Pick, List.getElem?_eq_none (Nat.le_of_not_gt here)]
-
 /-- The denial of a requirement, in its own place. -/
 def Noted (p : Pending) (n : Need) : Pending := Explained p n.item n.group n.order n.denial
 

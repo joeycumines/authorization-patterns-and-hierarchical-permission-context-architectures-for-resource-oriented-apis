@@ -28,6 +28,7 @@ import all AuthzProof.BatchFields
 import all AuthzProof.BatchFinish
 import all AuthzProof.BatchPass
 import all AuthzProof.BatchReads
+import all AuthzProof.BatchRows
 import all AuthzProof.BatchSlots
 import all AuthzProof.Binary
 import all AuthzProof.BinaryConsume
@@ -440,6 +441,7 @@ import all AuthzProof.Utf8
 import all AuthzProof.Validated
 import all AuthzProof.ValidatedCall
 import all AuthzProof.UnseenCall
+import all AuthzProof.Upsert
 import all AuthzProof.AliasVeils
 import all AuthzProof.HiddenCall
 import all AuthzProof.Varint

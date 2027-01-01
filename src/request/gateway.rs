@@ -1021,21 +1021,32 @@ fn parse_gateway_path(raw: &[u8]) -> Option<Vec<GatewaySegment>> {
     Some(out)
 }
 
-fn is_dash_bytes(part: &[u8]) -> bool {
-    if part.len() != 1 {
-        return false;
+/// Whether every reader of a path sees one segment here, and the same one.
+/// Whether a name may hold it is another question (§3.4): a policy of the
+/// service's own can accept a percent sign, and no requirement does.
+fn is_one_segment(part: &[u8]) -> bool {
+    match part.len() {
+        0 => return false,
+        1 if part[0] == b'.' => return false,
+        2 if part[0] == b'.' && part[1] == b'.' => return false,
+        _ => {}
     }
-    part[0] == b'-'
+    for &byte in part {
+        if matches!(byte, b'/' | b'\\') {
+            return false;
+        }
+    }
+    true
 }
 
 /// Percent-encoding belongs to the URL, not the name: each raw segment is
-/// decoded once, and the segment rule reads the result (§3.4). A separator,
-/// dot segment or percent sign that was encoded is therefore still refused.
+/// decoded once (§3.4). A separator or dot segment that was encoded is no
+/// segment, and an encoded percent sign is never decoded again.
 fn decode_segment(raw: &[u8]) -> Option<String> {
     let Some(part) = percent_decode(raw, false) else {
         return None;
     };
-    if !crate::name::valid_segment(&part) && !is_dash_bytes(&part) {
+    if !is_one_segment(&part) {
         return None;
     }
     parse_text_opt(&part)

@@ -245,17 +245,21 @@ theorem refuse_settled {p : Pending} {item} (h : Undisclosed (VerdictOf p item))
 
 /-! ## A row that counts as absent -/
 
-theorem Loses.unique {p : Pending} {item addressed q r} (h : Loses p item addressed q) (g : Loses p item addressed r) : q = r := by
-  have lacks (h : Lacks p item addressed q) (g : Lacks p item addressed r) : q = r := by
-    unfold Lacks at h g
-    generalize MissNow p item = s at h g
-    cases item <;> rcases h with ⟨c, rfl⟩ | ⟨c, rfl⟩ <;> rcases g with ⟨c', rfl⟩ | ⟨c', rfl⟩ <;>
-      first | rfl | exact absurd c c' | exact absurd c' c
-  rcases h with ⟨c, rfl⟩ | ⟨c, h⟩ <;> rcases g with ⟨c', rfl⟩ | ⟨c', g⟩
-  · rfl
+private theorem one_pick {α : Type} {P : Prop} {Q R : α → Prop} (one : ∀ {x y}, Q x → Q y → x = y) (two : ∀ {x y}, R x → R y → x = y) {x y}
+    (h : Pick P Q R x) (g : Pick P Q R y) : x = y := by
+  rcases h with ⟨c, h⟩ | ⟨c, h⟩ <;> rcases g with ⟨c', g⟩ | ⟨c', g⟩
+  · exact one h g
   · exact absurd c c'
   · exact absurd c' c
-  · exact lacks h g
+  · exact two h g
+
+theorem Loses.unique {p : Pending} {item addressed q r} (h : Loses p item addressed q) (g : Loses p item addressed r) : q = r := by
+  have same {s x y : Pending} (a : x = s) (b : y = s) : x = y := a.trans b.symm
+  refine one_pick same (fun h g => ?_) h g
+  unfold Lacks at h g
+  cases item with
+  | none => exact one_pick same same h g
+  | some => exact one_pick same (one_pick same same) h g
 
 /-- An absence never changes what keeps it from the caller. -/
 theorem Undisclosed.lost {p q : Pending} {item addressed x} (h : Undisclosed (VerdictOf p x)) (l : Loses p item addressed q) :
@@ -265,11 +269,12 @@ theorem Undisclosed.lost {p q : Pending} {item addressed x} (h : Undisclosed (Ve
   have missed : Undisclosed (VerdictOf (MissNow p item) x) := h.decided rfl
   unfold Lacks at l
   generalize MissNow p item = r at l missed
-  cases item <;> rcases l with ⟨_, rfl⟩ | ⟨_, rfl⟩
-  · unfold Spared; split <;> cases x <;> exact missed
-  · cases x <;> exact missed
-  · exact missed
-  · cases x <;> exact missed
+  cases item with
+  | none =>
+    rcases l with ⟨_, rfl⟩ | ⟨_, rfl⟩
+    · exact missed
+    · cases x <;> exact missed
+  | some => rcases l with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩ <;> cases x <;> exact missed
 
 /-! ## Two reports on one name -/
 
@@ -366,23 +371,24 @@ private theorem same_reply {p : Pending} (safe : Resumable p) {t : Task} {demand
   · exact absurd ⟨one.symm ▸ ok'.1, when'.symm ▸ ok'.2⟩ no
   · exact hx.trans hy.symm
 
-private theorem observed {t : Task} {row p q} (needed : t.needs.val ≠ []) (h : ObservesRow t row p q) :
+private theorem observed {t : Task} {row p q} (kept : ¬ LacksOperation t) (h : ObservesRow t row p q) :
     Through (fun _ => ObservesNeed row (AbsentRow row)) 0 t.needs.val p q := by
-  obtain ⟨seen, walk, ⟨⟨_, none_, _⟩, _⟩ | ⟨_, rfl⟩⟩ := h
-  · exact (needed none_).elim
+  obtain ⟨seen, walk, ⟨⟨_, told⟩, _⟩ | ⟨_, rfl⟩⟩ := h
+  · exact (kept told).elim
   · exact walk
 
 /-- **A row the caller may not see is answered as no row is.** Take a read of a name whose absence the caller may not
 learn. Any two reports on it that refuse the caller, whether of no row, of a row outside the collection or of a row with
-any facts, make the library return the same step. -/
+any facts, make the library return the same step. Only a batch as a whole that the caller's grants allow whatever the row
+is may report it missing, which a requirement of its own on the row rules out. -/
 theorem unseen_row {p : Pending} (safe : Resumable p) {t : Task} {demand : server.point.Demand}
-    (current : p.tasks.val[p.cursor.val]? = some t) (work : t.work = .Read demand) (needed : t.needs.val ≠ [])
+    (current : p.tasks.val[p.cursor.val]? = some t) (work : t.work = .Read demand) (kept : ¬ LacksOperation t)
     (secret : ∀ n ∈ t.needs.val, Secret p n) {a b : server.Observation}
     (one : a.name.path = b.name.path) (when' : a.revision = b.revision)
     (hidden : Unseen p t.needs.val a) (hidden' : Unseen p t.needs.val b) :
     Pending.resume p (.Row a) = Pending.resume p (.Row b) := by
   refine same_reply safe current work one when' fun x y hx hy => ?_
-  rw [swept (observed needed hx) secret, swept (observed needed hy) secret]
+  rw [swept (observed kept hx) secret, swept (observed kept hy) secret]
   refine marked refuse_order refuse_again (fun item => ?_) p
   rw [refusals_mem, refusals_mem]
   exact ⟨fun ⟨n, mem, own, _⟩ => (hidden' n mem).imp fun m h => ⟨h.1, h.2.1.trans own, h.2.2⟩,
@@ -468,13 +474,13 @@ private theorem abreast {a b : server.Observation} {x y k ns p q} (h : Through (
 and a name that led where the caller may not see counts as unknown. Two reports that every requirement judges alike, such
 as no row and a row that refuses each of them, get the same step. -/
 theorem refused_row {p : Pending} (safe : Resumable p) {t : Task} {demand : server.point.Demand}
-    (current : p.tasks.val[p.cursor.val]? = some t) (work : t.work = .Read demand) (needed : t.needs.val ≠ [])
+    (current : p.tasks.val[p.cursor.val]? = some t) (work : t.work = .Read demand) (kept : ¬ LacksOperation t)
     (silent : ∀ n ∈ t.needs.val, Silent p n) {a b : server.Observation}
     (one : a.name.path = b.name.path) (when' : a.revision = b.revision)
     (judged : ∀ n ∈ t.needs.val, Passes p n.key a ↔ Passes p n.key b) :
     Pending.resume p (.Row a) = Pending.resume p (.Row b) :=
   same_reply safe current work one when' fun _ y hx hy =>
-    abreast (observed needed hx) (fun n mem => ⟨silent n mem, judged n mem⟩) y (observed needed hy)
+    abreast (observed kept hx) (fun n mem => ⟨silent n mem, judged n mem⟩) y (observed kept hy)
 
 /-! ## A search for one resource -/
 
@@ -530,12 +536,13 @@ private theorem loses_alerted {p : Pending} {item addressed q r} {alerts : Vec p
       cases item with
       | none =>
         rcases h with ⟨c, rfl⟩ | ⟨c, rfl⟩
-        · refine .inl ⟨c, ?_⟩; unfold Spared; dsimp only; split <;> rfl
-        · exact .inr ⟨c, rfl⟩
-      | some i =>
-        rcases h with ⟨c, rfl⟩ | ⟨c, rfl⟩
         · exact .inl ⟨c, rfl⟩
         · exact .inr ⟨c, rfl⟩
+      | some i =>
+        rcases h with ⟨c, rfl⟩ | ⟨c, ⟨d, rfl⟩ | ⟨d, rfl⟩⟩
+        · exact .inl ⟨c, rfl⟩
+        · exact .inr ⟨c, .inl ⟨d, rfl⟩⟩
+        · exact .inr ⟨c, .inr ⟨d, rfl⟩⟩
   exact g.unique same
 
 /-- The next step says and does the same, though the operator may be told more. -/

@@ -1,4 +1,5 @@
 module
+public import AuthzProof.Action
 public import AuthzProof.ScreenBatchFlags
 public import AuthzProof.ScreenBatchPrivacy
 
@@ -53,19 +54,27 @@ private theorem unbindable_denial (domain key : Str) (cs : List request.Check)
       exact (ih (fun c hc => inputs c (List.mem_cons_of_mem _ hc))).same
         (by intro; simp [UnbindableDenial, Scan.First.cons, unbound])
 
-def ItemMissing (item : request.Item) : Prop :=
-  (∃ ranges, item.address = some (.Missing ranges)) ∨ HasMissing item.checks.val
+/-- The item fails because a name of it leads nowhere. If its own resource can be gone already, only another name can do that. -/
+def ItemMissing (m : descriptor.Method) (item : request.Item) : Prop :=
+  if item.allow_missing = true then MissesAnother m item.checks.val
+  else NamesNothing item.address item.checks.val
+
+theorem item_missing (m : descriptor.Method) (item : request.Item) : Tests (server.item_missing m item) (ItemMissing m item) := by
+  unfold server.item_missing ItemMissing
+  cases item.allow_missing with
+  | true => simpa only [ite_true, alloc.vec.Vec.deref_eq] using misses_another m item.checks
+  | false => simpa only [Bool.false_eq_true, ite_false, alloc.vec.Vec.deref_eq] using names_nothing item.address item.checks
 
 def ItemInvalidStatus (domain : Str) : server.Status :=
   ⟨.Single .InvalidArgument, domain, alloc.vec.Vec.new _⟩
 
-def AfterItemScreen (s : server.Server) (region : Option domain.Pattern) (item : request.Item)
+def AfterItemScreen (s : server.Server) (m : descriptor.Method) (region : Option domain.Pattern) (item : request.Item)
     (a : server.Authority) (domain key : Str) : Option server.Status → Prop :=
   Pick (ItemUnbound item)
     (Pick (ReportsUnbindable region item a.rules.val (Boundaries s))
       (· = some (ItemInvalidStatus domain))
       (fun out => ∃ status, UnbindableDenial domain key item.checks.val status ∧ out = some status))
-    (Pick (ItemMissing item) (· = some (Handler.absent domain))
+    (Pick (ItemMissing m item) (· = some (Handler.absent domain))
       (Pick (item.invalid = true) (· = some (ItemInvalidStatus domain)) (· = none)))
 
 /-- The first decisive static denial wins. Only when every check passes
@@ -73,7 +82,7 @@ screening can an item's binding, absence, or validity be reported. -/
 def ItemStatus (s : server.Server) (m : descriptor.Method) (region : Option domain.Pattern)
     (item : request.Item) (a : server.Authority) (domain key : Str) (out : Option server.Status) : Prop :=
   (∃ status, Screening s m item.checks a domain true (some status) ∧ out = some status) ∨
-    (Screening s m item.checks a domain true none ∧ AfterItemScreen s region item a domain key out)
+    (Screening s m item.checks a domain true none ∧ AfterItemScreen s m region item a domain key out)
 
 theorem item_status (s : server.Server) (m : descriptor.Method) (region : Option domain.Pattern)
     (item : request.Item) (a : server.Authority) (domain key : Str)
@@ -85,7 +94,7 @@ theorem item_status (s : server.Server) (m : descriptor.Method) (region : Option
   cases denied with
   | some status => exact (ret rfl).same (by intro; simp [ItemStatus, only])
   | none =>
-    refine Gives.same (Q := AfterItemScreen s region item a domain key) ?_ (by intro; simp [ItemStatus, only])
+    refine Gives.same (Q := AfterItemScreen s m region item a domain key) ?_ (by intro; simp [ItemStatus, only])
     obtain ⟨unbound, check, bindable⟩ := item_unbound item
     rw [check, bind_ok]
     cases unbound with
@@ -102,15 +111,12 @@ theorem item_status (s : server.Server) (m : descriptor.Method) (region : Option
         simp only [Bool.false_eq_true, ite_false, iter_eq_ok, bind_ok, stop]
         exact (ret rfl).same (by intro; simp [AfterItemScreen, Pick, ← bindable, ← disclosed, result])
     | false =>
-      obtain ⟨missing, lookup, absent⟩ := has_missing item.checks
+      obtain ⟨missing, lookup, absent⟩ := item_missing m item
       have invalid : server.Status.invalid_argument domain = .ok (ItemInvalidStatus domain) := rfl
-      cases addr : item.address
-      case' some address => cases address
-      all_goals
-        cases missing <;> cases bad : item.invalid <;>
-          simp only [addr, bind_ok, Bool.false_eq_true, ite_false, ite_true, lookup,
-            alloc.string.String.deref, alloc.string.String.as_str, Handler.missing, invalid, bad] <;>
-          exact (ret rfl).same (by intro; simp [AfterItemScreen, ItemMissing, Pick, ← bindable, ← absent, addr, bad])
+      cases missing <;> cases bad : item.invalid <;>
+        simp only [bind_ok, Bool.false_eq_true, ite_false, ite_true, lookup,
+          alloc.string.String.deref, alloc.string.String.as_str, Handler.missing, invalid] <;>
+        exact (ret rfl).same (by intro; simp [AfterItemScreen, Pick, ← bindable, ← absent, bad])
 
 #print axioms batch_denial
 #print axioms item_status

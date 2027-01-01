@@ -554,7 +554,7 @@ impl Schema {
         if !address.binding.per_item {
             address.binding.wildcard_variables = wildcard_variables.clone();
         }
-        if operation == Standard::Delete {
+        if matches!(operation, Standard::Delete | Standard::BatchDelete) {
             input.bool_field(&String::from("allow_missing"))?;
         }
         let mut method = Method::residual(
@@ -853,6 +853,9 @@ impl Schema {
         if method.is_standard(Standard::BatchUpdate) {
             self.check_hoisted(input, child, b"update_mask")?;
             self.check_hoisted(input, child, b"allow_missing")?;
+        }
+        if method.is_standard(Standard::BatchDelete) {
+            child.bool_field(&String::from("allow_missing"))?;
         }
         let hoisted = shared_fields(input, child, items);
         for requirement in method.requirements.iter() {

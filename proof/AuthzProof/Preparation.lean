@@ -27,13 +27,11 @@ structure PreparedInputs (a : server.Authority) (m : descriptor.Method)
 
 /-- §4.2 rule 9. A standard method says so with its flag. A custom method declares an upsert by its requirements. -/
 def Idempotent (m : descriptor.Method) (plan : request.Plan) :=
-  ¬ IsBatch m plan ∧ if m.address = none then DeclaresUpsert plan.operation
+  if m.address = none then DeclaresUpsert plan.operation
     else plan.allow_missing = true ∧ (Shaped m .Update ∨ Shaped m .Delete)
 
-theorem allows_missing (m : descriptor.Method) (plan : request.Plan) : Tests (server.flow.allows_missing m plan)
-    (if m.address = none then DeclaresUpsert plan.operation
-      else plan.allow_missing = true ∧ (Shaped m .Update ∨ Shaped m .Delete)) := by
-  unfold server.flow.allows_missing
+theorem allows_missing (m : descriptor.Method) (plan : request.Plan) : Tests (server.flow.allows_missing m plan) (Idempotent m plan) := by
+  unfold server.flow.allows_missing Idempotent
   cases addr : m.address with
   | none => simpa [core.option.Option.is_none] using declares_upsert plan.operation
   | some _ =>
@@ -78,14 +76,14 @@ def OuterWork (plan : request.Plan) := 2*plan.operation.val.length
 theorem PreparedInputs.room {a m plan} (h : PreparedInputs a m plan) :
     OuterWork plan + 2 ≤ TaskMax ∧ OuterWork plan + BatchSetup.Work plan ≤ TaskMax := by
   have live := h.live
-  have cap : 2 ≤ Storage.userEnd := by decide
+  have cap : 3 ≤ Storage.userEnd := by decide
   unfold PlanResident at live
   unfold BatchSetup.Work OuterWork TaskMax
   omega
 
 theorem PreparedInputs.batch {a m plan} (h : PreparedInputs a m plan)
     {p} (base : BeforeEffects a (OuterWork plan) p) : BatchInputs p a m plan (OuterWork plan) :=
-  ⟨base,h.parent,h.items,h.itemTargets,h.size,h.authority.rules,h.room.2⟩
+  ⟨base,h.operation,h.parent,h.items,h.itemTargets,h.size,h.authority.rules,h.room.2⟩
 
 theorem Scheduled.outer {s a m target hidden cs k invalid allow result}
     (h : Scheduled s a m target hidden cs none (Outer s a k invalid allow) result) (fit : AuthorityFits a) :
@@ -115,7 +113,7 @@ theorem Follow.accepted {run next step} (h : Follow run next (.Ok step)) :
 theorem Aim.framed {s a m plan p q} (h : Aim s a m plan p (.Ok (),q)) (base : BeforeEffects a (OuterWork plan) p)
     (inputs : PreparedInputs a m plan) : Framed q := by
   have small : OuterWork plan ≤ TaskMax := by have := inputs.room.1;omega
-  rcases h with ⟨_,_,built,eq⟩ | ⟨_,⟨_,_,_,eq⟩ | ⟨_,one⟩⟩
+  rcases h with ⟨_,_,_,_,built,eq⟩ | ⟨_,⟨_,_,_,eq⟩ | ⟨_,one⟩⟩
   · cases eq;exact built.framed (inputs.batch (base.told _))
   · cases eq;exact base.miss small _
   · exact one.framed base inputs.room.1 inputs.operation inputs.target

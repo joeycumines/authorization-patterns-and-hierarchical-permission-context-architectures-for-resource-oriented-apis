@@ -845,6 +845,7 @@ fn ensure_item(items: &mut Vec<Item>, index: usize) -> bool {
             checks: Vec::new(),
             address: None,
             hidden: false,
+            allow_missing: false,
             invalid: false,
         });
         cur += 1;
@@ -1622,7 +1623,8 @@ fn chosen_id(message: &Message, batch: &Batch, index: usize) -> String {
     String::new()
 }
 
-fn choose_ids(message: &Message, method: &Method, items: &mut Vec<Item>) {
+/// What a batch says of its items beside their names.
+fn complete_items(message: &Message, method: &Method, items: &mut Vec<Item>) {
     if method.batch.is_none() {
         return;
     }
@@ -1630,9 +1632,25 @@ fn choose_ids(message: &Message, method: &Method, items: &mut Vec<Item>) {
     while index < items.len() {
         if let Some(batch) = &method.batch {
             items[index].chosen_id = chosen_id(message, batch, index);
+            items[index].allow_missing = deletes_missing(message, method, batch, index);
         }
         index += 1;
     }
+}
+
+/// Whether an item of a batch delete may find its resource gone. Either level
+/// can ask for it, as for an upsert. Bare names have no child request, so for
+/// them the batch's own field is all there is (AIP-235).
+fn deletes_missing(message: &Message, method: &Method, batch: &Batch, index: usize) -> bool {
+    if !method.is_standard(Standard::BatchDelete) {
+        return false;
+    }
+    if let Some(true) = item_child_allow_missing(message, &batch.items, index) {
+        return true;
+    }
+    let shared =
+        is_hoisted(method, b"allow_missing") || item_row(message, &batch.items, index).is_none();
+    shared && flag(message, b"allow_missing")
 }
 
 /// Two items naming one resource. Creates without a chosen ID never collide.
@@ -1961,7 +1979,7 @@ fn bind_message_with_aliases(method: &Method, message: &Message, aliases: Aliase
     };
     let parent = batch_parent(message, method, aliases);
     let partial = batch_partial(method, message);
-    choose_ids(message, method, &mut items);
+    complete_items(message, method, &mut items);
     let mut index = 0;
     while index < items.len() {
         if item_invalid(message, method, &parent, &items, partial, index) {
@@ -2097,6 +2115,8 @@ pub(crate) struct Item {
     pub address: Option<Address>,
     /// The caller may not see what that name led to.
     pub hidden: bool,
+    /// The item deletes its resource, and it is no failure if that is missing.
+    pub allow_missing: bool,
     pub invalid: bool,
 }
 

@@ -52,13 +52,15 @@ def DestinationFits (p : Pending) (parent : name.Name) (id : Str) (ranges : Vec 
 
 /-- §4.3: what the call may commit once its destination is free. A source is
     moved there. A change to an independent target is stated beside the new
-    resource, so that neither is lost. A call that only creates writes it. -/
+    resource, so that neither is lost. A call that only creates writes it. What
+    a stream creates is its handler's to know. -/
 def DestinationEffect (release : Release) (prior : server.Effect) (dest : name.Name)
     (out : server.Effect) : Prop :=
   (release = .Relocate ∧ ∃ source, (prior = .Write source ∨ prior = .Delete source) ∧ out = .Move source dest) ∨
   (release = .Beside ∧ ∃ target, (prior = .Write target ∧ out = .WriteAndCreate target dest) ∨
     (prior = .Delete target ∧ out = .DeleteAndCreate target dest)) ∨
-  (release ≠ .Relocate ∧ release ≠ .Beside ∧ (∃ parent, prior = .Write parent) ∧ out = .Write dest)
+  (release ≠ .Relocate ∧ release ≠ .Beside ∧ (∃ parent, prior = .Write parent) ∧ out = .Write dest) ∨
+  (prior = .OpenStream ∧ out = .OpenStream)
 
 def OptionEffect (release : Release) (prior : server.Effect) (dest : name.Name) : Option server.Effect → Prop
   | none => ∀ e, ¬ DestinationEffect release prior dest e

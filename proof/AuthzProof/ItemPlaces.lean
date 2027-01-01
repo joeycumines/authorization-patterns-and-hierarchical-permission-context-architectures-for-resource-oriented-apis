@@ -18,26 +18,26 @@ open Binder GuardsEnforced PlanPlaces PlanNames RequestAddress AddressBindingRan
 
 variable {P : request.Address → Prop} {m : request.Message} {d : descriptor.Method} {w : descriptor.Writer} {aliases : alias.Aliases}
 
-/-- Whatever address an item has is one of these. -/
-def Of (P : request.Address → Prop) (xs : List request.Item) : Prop := ∀ it ∈ xs, ∀ t, it.address = some t → P t
+/-- Whatever address an item has is one of these. What its request says about a missing resource is not read yet. -/
+def Of (P : request.Address → Prop) (xs : List request.Item) : Prop := ∀ it ∈ xs, (∀ t, it.address = some t → P t) ∧ it.allow_missing = false
 
-theorem Of.set {xs : List request.Item} {i : Nat} {old new : request.Item} (h : Of P xs) (at_ : xs[i]? = some old) (same : new.address = old.address) :
-    Of P (xs.set i new) := fun it mt t e => by
+theorem Of.set {xs : List request.Item} {i : Nat} {old new : request.Item} (h : Of P xs) (at_ : xs[i]? = some old) (same : new.address = old.address)
+    (still : new.allow_missing = old.allow_missing) : Of P (xs.set i new) := fun it mt => by
   rcases List.mem_or_eq_of_mem_set mt with old_ | rfl
-  · exact h it old_ t e
-  · exact h old (List.mem_of_getElem? at_) t (same ▸ e)
+  · exact h it old_
+  · rw [same, still]; exact h old (List.mem_of_getElem? at_)
 
-theorem Of.wide {xs : List request.Item} {n : Nat} (h : Of P xs) : Of P (xs ++ List.replicate n EmptyItem) := fun it mt t e => by
+theorem Of.wide {xs : List request.Item} {n : Nat} (h : Of P xs) : Of P (xs ++ List.replicate n EmptyItem) := fun it mt => by
   rcases List.mem_append.mp mt with old | new
-  · exact h it old t e
-  · rw [List.eq_of_mem_replicate new] at e; cases e
+  · exact h it old
+  · rw [List.eq_of_mem_replicate new]; exact ⟨nofun, rfl⟩
 
 theorem Of.padded {xs : List request.Item} {i : Std.Usize} {out} (h : Of P xs) (r : Reserved xs i (true, out)) : Of P out.val := by rw [r.2]; exact h.wide
 
 theorem Of.appended {per i c ops xs} {b : ChecksAndItems} (h : Of P xs) (a : Appended per i c ops xs b) : Of P b.2.val := by
   unfold Appended at a
   split at a
-  · obtain ⟨_, _, res, at_, _, _, _, eq⟩ := a; rw [eq]; exact (h.padded res).set at_ rfl
+  · obtain ⟨_, _, res, at_, _, _, _, eq⟩ := a; rw [eq]; exact (h.padded res).set at_ rfl rfl
   · rw [a.2]; exact h
 
 theorem Of.guard {i upsert g text a b} (h : Of P a.2.val) (s : GuardStepOf w i upsert g text aliases a b) : Of P b.2.val := by
@@ -63,14 +63,14 @@ theorem Of.wrote {i before} {out : WriterOutput} (h : Of P before.1.2.val) (s : 
   obtain ⟨_, _, _, _, _, _, _, _, _, steps, _, its⟩ := s
   have here := h.names steps
   split at its
-  · obtain ⟨_, _, res, at_, _, _, eq⟩ := its; rw [eq]; exact (here.padded res).set at_ rfl
+  · obtain ⟨_, _, res, at_, _, _, eq⟩ := its; rw [eq]; exact (here.padded res).set at_ rfl rfl
   · rw [its]; exact here
 
 theorem Of.marked {per i bad was now} {a b : alloc.vec.Vec request.Item} (h : Of P a.val) (s : WriterMarkOf per i bad was a now b) : Of P b.val := by
   unfold WriterMarkOf at s
   split at s
   · split at s
-    · obtain ⟨_, _, res, at_, eq, _⟩ := s; rw [eq]; exact (h.padded res).set at_ rfl
+    · obtain ⟨_, _, res, at_, eq, _⟩ := s; rw [eq]; exact (h.padded res).set at_ rfl rfl
     · rw [s.1]; exact h
   · rw [s.1]; exact h
 
@@ -82,8 +82,8 @@ theorem Of.loop {count i st bad} {out : WriterOutput} (h : Of P st.1.2.val) (s :
 theorem Of.checked {r container i xs ys} (h : Of P xs) (s : ItemChecksOf m d r container i aliases xs ys) : Of P ys := by
   unfold ItemChecksOf at s
   split at s
-  · obtain ⟨_, at_, _, _, eq⟩ := s; rw [eq]; exact h.set at_ rfl
-  · obtain ⟨_, _, _, at_, _, _, _, _, eq⟩ := s; rw [eq]; exact h.set at_ rfl
+  · obtain ⟨_, at_, _, _, eq⟩ := s; rw [eq]; exact h.set at_ rfl rfl
+  · obtain ⟨_, _, _, at_, _, _, _, _, eq⟩ := s; rw [eq]; exact h.set at_ rfl rfl
 
 theorem Of.gathered {r container count i xs ys} (h : Of P xs) (s : CollectItemsOf m d r container aliases count i xs ys) : Of P ys := by
   induction s with
@@ -108,14 +108,15 @@ theorem Of.named {b container count i xs ys} (h : Of P xs) (s : NamedItemsOf m d
   induction s with
   | done => exact h
   | step _ _ here res at_ _ ih =>
-    refine ih fun it mt t e => ?_
+    refine ih fun it mt => ?_
     rcases List.mem_or_eq_of_mem_set mt with old | rfl
-    · exact h.padded res it old t e
-    · cases e; exact found _ _ here
+    · exact h.padded res it old
+    · exact ⟨fun t e => by cases e; exact found _ _ here, (h.padded res _ (List.mem_of_getElem? at_)).2⟩
 
-/-- An item's address is the one its method's shape reads for it. -/
-theorem item_address {plan} (h : FullPlan d m aliases plan) :
-    Of (fun t => ∃ a container i, d.address = some a ∧ a.binding.per_item = true ∧ ∃ hidden, ItemAddressOf m d a.binding container i aliases (t, hidden)) plan.items.val := by
+/-- An item's address is the one its method's shape reads for it. Last, the item learns whether its resource may be missing. -/
+theorem item_read {plan} (h : FullPlan d m aliases plan) : ∀ it ∈ plan.items.val,
+    (∀ t, it.address = some t → ∃ a container i, d.address = some a ∧ a.binding.per_item = true ∧ ∃ hidden, ItemAddressOf m d a.binding container i aliases (t, hidden)) ∧
+      ∃ i old, old.allow_missing = false ∧ GoneAfter m d i old it.allow_missing := by
   obtain ⟨first, out, _, items2, items3, items4, _, _, _, items5, _, _, _, _, _, collected, applied, _, _, _, _, reserved, named, split_, _, _, final, _, rfl⟩ := h
   generalize goal : (fun t => ∃ a container i, d.address = some a ∧ a.binding.per_item = true ∧ ∃ hidden, ItemAddressOf m d a.binding container i aliases (t, hidden)) = Q
   have one : Of Q first.2.val := by
@@ -151,11 +152,21 @@ theorem item_address {plan} (h : FullPlan d m aliases plan) :
     split at split_
     · rw [split_.2]; exact fun it mt => four it (List.dropLast_subset _ mt)
     · rw [split_.1]; exact four
-  intro it mt t e
+  intro it mt
   obtain ⟨j, lt, at_⟩ := List.getElem_of_mem mt
   have lt' : j < items4.val.length := by rw [← final.count]; exact lt
-  have same := (final.items ⟨j, Nat.lt_trans lt items5.bound⟩ _ it (List.getElem?_eq_getElem lt') (List.getElem?_eq_some_iff.mpr ⟨lt, at_⟩)).address
-  exact five _ (List.getElem_mem lt') t (same ▸ e)
+  have here := final.items ⟨j, Nat.lt_trans lt items5.bound⟩ _ it (List.getElem?_eq_getElem lt') (List.getElem?_eq_some_iff.mpr ⟨lt, at_⟩)
+  have old := five _ (List.getElem_mem lt')
+  subst goal
+  exact ⟨fun t e => old.1 t (here.address ▸ e), _, _, old.2, here.gone⟩
+
+/-- Only an item of a BatchDelete may find its resource missing. -/
+theorem item_allows {plan} (h : FullPlan d m aliases plan) : ∀ it ∈ plan.items.val, it.allow_missing = true → Standard d .BatchDelete := fun it mt allow => by
+  obtain ⟨_, _, no, gone⟩ := (item_read h it mt).2
+  unfold GoneAfter at gone
+  split at gone
+  · rw [gone, no] at allow; cases allow
+  · exact (gone.mp allow).1
 
 /-! ### A name without wildcards -/
 
@@ -245,11 +256,11 @@ theorem read_single {b : descriptor.Binding} {s entries x} (small : ∀ p ∈ b.
 /-- **Where a method creates, each item has one place**, or none that can be named. -/
 theorem creating_single {entries plan} (shape : SchemaRules.Creates d) (small : ∀ a, d.address = some a → SchemaRules.SmallBinding a.binding)
     (h : FullPlan d m (.Verified entries) plan) {a} (at_ : d.address = some a) (creates : a.operation = .Create ∨ a.operation = .BatchCreate) :
-    Of Single plan.items.val := fun it mt t e => by
-  obtain ⟨a', _, _, at', per, _, here⟩ := item_address h it mt t e
+    ∀ it ∈ plan.items.val, ∀ t, it.address = some t → Single t := fun it mt t e => by
+  obtain ⟨a', _, _, at', per, _, here⟩ := (item_read h it mt).1 t e
   cases at_.symm.trans at'
   unfold ItemAddressOf at here
-  rcases (shape a at_ creates).2 per with root | ⟨parent, plain⟩
+  rcases (shape a at_ creates).2.2 per with root | ⟨parent, plain⟩
   · rw [root] at here; cases here; exact ⟨nofun, nofun⟩
   rw [parent] at here
   obtain ⟨_, _, _, _, _, _, _, ⟨source, read, address, target, _, _, made⟩, eq⟩ := here

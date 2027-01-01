@@ -117,7 +117,7 @@ theorem bound_sited {bytes service tags cat m call aliases plan} (known : Catalo
     exact ItemPlaces.creating_single shape (fun a e => ((catalog_facts known).2.2.2.methods m mm).2.2.2 a e) made at_ creates _ (List.getElem_mem lt') t (by rw [same] at e; exact e)
 
 /-- The law for any answer the specification allows, over any catalog where a request that creates says where. -/
-theorem validated_call {call aliases out E st rest} (marks : ∀ m ∈ s.store.catalog.methods.val, ∀ plan, Bound s.store.catalog m call aliases (some plan) → MarkedPlan plan)
+theorem validated_call {call aliases out E st rest} (marks : ∀ m ∈ s.store.catalog.methods.val, ∀ plan, Bound s.store.catalog m call aliases (some plan) → MarkedPlan m plan)
     (sited : ∀ m ∈ s.store.catalog.methods.val, ∀ plan, Bound s.store.catalog m call aliases (some plan) →
       ∀ it ∈ plan.items.val, Sited s.store.catalog m it) (answer : Answer Bound call aliases ⟨s, a⟩ out) (consumed : Consume Resumes E out (.Err st) rest) (found : Finding st) :
     ∃ used m, E = used ++ rest ∧ Scan.Lookup (fun m => m.rpc = call.rpc) s.store.catalog.methods.val (some m) ∧ m.disposition = .Requirements ∧

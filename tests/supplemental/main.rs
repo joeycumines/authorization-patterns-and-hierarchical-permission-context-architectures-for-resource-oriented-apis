@@ -18,6 +18,7 @@ mod gateway;
 mod hidden;
 mod interactions;
 mod manifest;
+mod missing;
 mod named;
 mod names;
 mod phases;

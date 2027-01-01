@@ -9,11 +9,12 @@ open Aeneas.Bounded authz server.flow
 set_option autoImplicit false
 namespace AuthzProof.Enforcement
 
-/-- What request `i` may do: its own effect, nothing at all if it failed or there is no such request. A dry run changes nothing. -/
+/-- What request `i` may do: its own effect, nothing at all if it failed or there is no such request. A dry run changes nothing,
+    nor does a delete whose resource may be gone, and is. -/
 def EffectFor (p : Pending) (i : Nat) : Option server.Effect :=
   match p.statuses.val[i]?.join with
   | some _ => none
-  | none => p.effects.val[i]?.map fun e => if ValidateOnly p then .NoChange else e
+  | none => p.effects.val[i]?.map fun e => if NoEffects p then .NoChange else e
 
 /-- How many failures come before request `i`. -/
 def Skipped (fs : List (Std.Usize × server.Status)) (i : Nat) : Nat := (fs.filter fun f => decide (f.1.val < i)).length

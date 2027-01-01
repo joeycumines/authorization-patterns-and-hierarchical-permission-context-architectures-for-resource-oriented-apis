@@ -179,7 +179,7 @@ theorem Bounded.step (o : Searching s a m plan origin filter ranges first ts dia
 /-- **§4.3. Nothing is listed without its permission.** The names a released call may list are names the host reported for this call.
     The caller passed the listing's own check on each of them, and each lies below a parent the caller passed the search check on, or below the
     parent the call names when it searches just one. -/
-theorem listed {reply E ready rest} (prep : Prepare s a m plan reply) (marked : MarkedPlan plan) (consumed : Consume Resumes E reply (.Ok (.Ready ready)) rest) :
+theorem listed {reply E ready rest} (prep : Prepare s a m plan reply) (marked : MarkedPlan m plan) (consumed : Consume Resumes E reply (.Ok (.Ready ready)) rest) :
     ∃ used, E = used ++ rest ∧ ∀ n ∈ ready.selected.val, Listed s a m plan used n := by
   obtain ⟨step, rfl⟩ : ∃ step, reply = .Ok step := by
     cases reply with

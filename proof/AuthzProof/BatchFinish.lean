@@ -1,7 +1,9 @@
 module
+public import AuthzProof.BatchRows
 public import AuthzProof.BatchSlots
 
 /-! After screening every item, schedule outstanding authorizations,
+    then the rows that decide between a missing resource and a wrong request,
     then any Create collisions, then the host's indexed outcome. A
     partial outcome is itself an obligation, not authority to mutate. -/
 @[expose] public section
@@ -10,11 +12,12 @@ namespace AuthzProof.Enforcement.BatchSetup
 open Gives SchemaRules Grants
 
 def Work (plan : request.Plan) :=
-  2*CheckCount plan.items.val + plan.items.val.length + 1
+  2*CheckCount plan.items.val + 2*plan.items.val.length + 3
 
 structure ReadyForItems (b : BatchSetup) (cost : Nat) : Prop where
   base : BeforeEffects b.authority cost b.initial
   nonempty : 0 < b.plan.items.val.length
+  operation : ∀ x ∈ b.plan.operation.val, CheckInput x
   checks : ∀ it ∈ b.plan.items.val, ∀ x ∈ it.checks.val, CheckInput x
   named : ∀ it ∈ b.plan.items.val, ∀ n, it.address = some (.Concrete n) → Canonical n
   key : Primary b.method b.key
@@ -30,8 +33,9 @@ def AddPartial (b : BatchSetup) (p : Pending) :=
 
 def AfterScheduling (b : BatchSetup) (answer : Decisions) (out : Pending) :=
   if answer.1 then
+    ∃ r, RequestsResources b.server b.authority b.method b.plan b.region b.denial answer.2 r ∧
     ∃ q, Pick (b.method.address = none ∨ Shaped b.method .BatchCreate)
-      (Destinations b.server.store.catalog b.method b.plan answer.2) (· = answer.2) q ∧
+      (Destinations b.server.store.catalog b.method b.plan r) (· = r) q ∧
       b.AddPartial q out
   else out = b.deferred answer.2
 
@@ -59,11 +63,13 @@ theorem after_framed {b : BatchSetup} {cost} (ready : ReadyForItems b cost)
   have := call_room
   unfold AfterScheduling at step
   split at step
-  · obtain ⟨q,⟨_,places⟩ | ⟨_,rfl⟩,done⟩ := step
-    · have post := (batch_destinations b.server.store.catalog b.method b.plan prior ready.size ready.checks ready.named
+  · obtain ⟨r,rows,q,⟨_,places⟩ | ⟨_,rfl⟩,done⟩ := step
+    all_goals have read := (request_resources b.server b.authority b.method b.plan b.region b.denial prior ready.operation
+      (by omega)).2 _ rows
+    · have post := (batch_destinations b.server.store.catalog b.method b.plan read ready.size ready.checks ready.named
         (by omega)).2 q places
       exact done.framed post ready.nonempty (by omega)
-    exact done.framed prior ready.nonempty (by omega)
+    exact done.framed read ready.nonempty (by omega)
   subst out
   have valid := prior.framed ready.nonempty (by omega)
   exact ⟨⟨valid.aligned.order,valid.aligned.effects,valid.aligned.tasks⟩,valid.slots,valid.alerts,valid.parents⟩
@@ -124,27 +130,32 @@ theorem finish {b cost} (ready : ReadyForItems b cost)
     | true =>
       have bound := staged.queue.size
       dsimp only at bound
-      obtain ⟨dest,destReady⟩ := batch_destinations b.server.store.catalog b.method b.plan staged
-        ready.size ready.checks ready.named (by omega)
+      obtain ⟨asks,asked⟩ := request_resources b.server b.authority b.method b.plan b.region b.denial staged ready.operation
+        (by omega)
       conv => arg 3;ext; simp only [AfterScheduling,ite_true]
       have join (q : Pending) (room : q.tasks.val.length+1 < UScalarTy.Usize.size) :
           Gives (EndsAt pack) (b.AddPartialCall q) (b.AddPartial q) := add_partial room
       dsimp only
       rw [ite_eq_left rfl]
+      refine bind_fact asks (fun read rows => ?_)
+      have readable := asked read rows
+      have sized := readable.queue.size
+      obtain ⟨dest,destReady⟩ := batch_destinations b.server.store.catalog b.method b.plan readable
+        ready.size ready.checks ready.named (by omega)
       have places : Gives Eq (if core.option.Option.is_none b.method.address
-          then Pending.batch_destinations state b.server.store.catalog b.method b.plan
+          then Pending.batch_destinations read b.server.store.catalog b.method b.plan
           else do
             let created ← descriptor.Method.is_standard b.method .BatchCreate
-            if created then Pending.batch_destinations state b.server.store.catalog b.method b.plan
-            else Result.ok state)
+            if created then Pending.batch_destinations read b.server.store.catalog b.method b.plan
+            else Result.ok read)
           (Pick (b.method.address = none ∨ Shaped b.method .BatchCreate)
-            (Destinations b.server.store.catalog b.method b.plan state) (· = state)) := by
+            (Destinations b.server.store.catalog b.method b.plan read) (· = read)) := by
         obtain ⟨created,check,meaning⟩ := shaped b.method .BatchCreate
         rw [pick_or]
         exact pick_iff (by cases b.method.address <;> simp [core.option.Option.is_none]) (fun _ => dest)
           (fun _ => known check (pick_iff meaning (fun _ => dest) (fun _ => ret rfl)))
       refine via (y := _ >>= b.AddPartialCall) ?_ (bind_fact places (fun q made => join q ?_))
-      · exact destined (state.batch_destinations b.server.store.catalog b.method b.plan) _ state b.AddPartialCall
+      · exact destined (read.batch_destinations b.server.store.catalog b.method b.plan) _ read b.AddPartialCall
       rcases made with ⟨_,h⟩ | ⟨_,rfl⟩
       · have := (destReady q h).queue.size;omega
       · omega

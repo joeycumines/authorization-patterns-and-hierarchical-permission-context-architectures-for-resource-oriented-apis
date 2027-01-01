@@ -5,7 +5,9 @@ public import AuthzProof.TaskFrame
 
 /-! §4.3. A singular call proposes at most one effect. Reads of an
     addressed row establish membership even if its grants were static.
-    Search still needs its item filter after a concrete parent check. -/
+    Search still needs its item filter after a concrete parent check.
+    A stream opens whatever its request names, and what it creates needs a
+    free name as elsewhere. -/
 @[expose] public section
 open Aeneas.Bounded authz server.flow
 namespace AuthzProof.Enforcement
@@ -95,7 +97,7 @@ def AtTarget (p : Pending) (cat : descriptor.Catalog) (m : descriptor.Method)
   match m.item_filter with
   | some filter => Filter p cat m.server_streaming first diag filter
   | none =>
-    Pick (m.server_streaming = true) (· = (.Ok (),Sole p .OpenStream)) <|
+    Pick (m.server_streaming = true) (Destination (Sole p .OpenStream) cat m target plan.operation plan.chosen_id none) <|
     match target with
     | .Concrete n => Concrete p cat m plan lead diag n
     | .Wildcard pat =>
@@ -150,7 +152,8 @@ theorem singular {a cost p} (base : BeforeEffects a cost p)
       refine bind_fact (append_result _ _ space) (fun tasks _ => ?_)
       cases m.server_streaming <;> simp only [base.push,bind_ok] <;> exact ret rfl
   | none =>
-    refine pick (fun _ => known (base.push _) (ret rfl)) (fun _ => ?_)
+    refine pick (fun _ => known (base.push _) (known rfl (destination (Sole p .OpenStream) s.store.catalog m target _ _ none size inputs
+      (Nat.zero_lt_succ _) space))) (fun _ => ?_)
     obtain ⟨_,test,iff⟩ := list_kind p.kind
     cases target
     case Concrete n =>
@@ -193,18 +196,18 @@ theorem Singular.framed {a cost p cat m plan q} (h : Singular p cat m plan (.Ok 
     · have := queue.size; have := base.alerts; have := call_room
       change p.alerts.val.length + ts.val.length < _
       omega
-  rcases step with ⟨_,eq⟩ | ⟨_,step⟩
-  · cases eq;exact base.sole (by omega) _
+  have canonical (n) (addr : plan.target.getD lead.address = .Concrete n) : Canonical n := by
+    cases t : plan.target with
+    | none => rw [t] at addr; exact (inputs _ (List.mem_of_getElem? lead_.choose_spec.2.1)).name _ addr
+    | some _ => rw [t] at addr; exact named _ (t.trans (congrArg some addr))
+  rcases step with ⟨_,opens⟩ | ⟨_,step⟩
+  · exact ((base.slot _).held (opens.keeps base.queue (by simp [InSlot]) inputs canonical)).framed (by omega)
   cases addr : plan.target.getD lead.address <;> rw [addr] at step <;> dsimp only at step
   case Concrete n =>
     rcases step with ⟨_,eq⟩ | ⟨_,state,placed,collision⟩
     · cases eq;exact base.sole (by omega) _
     have row := placed.keeps (a := a) (slots := 0) (cost := cost) base.queue
-    have canonical : Canonical n := by
-      cases t : plan.target with
-      | none => rw [t] at addr; exact (inputs _ (List.mem_of_getElem? lead_.choose_spec.2.1)).name _ addr
-      | some _ => rw [t] at addr; exact named _ (t.trans (congrArg some addr))
-    have rest := collision.keeps row.1 (by simp [InSlot]) inputs (fun _ e => by cases e; exact canonical)
+    have rest := collision.keeps row.1 (by simp [InSlot]) inputs (fun _ e => by cases e; exact canonical _ addr)
     exact (((base.slot _).held row.held).held rest).framed small
   case Wildcard =>
     rcases step with ⟨_,eq⟩ | ⟨_,eq⟩ <;> cases eq <;> exact base.sole (by omega) _

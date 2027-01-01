@@ -15,10 +15,6 @@ namespace AuthzProof.Released
 open Enforcement Gives Grants
 open SchemaRules hiding Placed
 
-/-- An effect that changes nothing. -/
-def Quiet (e : server.Effect) : Prop := e = .NoChange ∨ ∃ n, e = .Read n
-def Harmless (p : Pending) : Prop := ∀ e ∈ p.effects.val, Quiet e
-
 /-- Only a batch with partial results is left to its handler. -/
 def Handled (p : Pending) : Prop := p.partial = false → ∀ t ∈ p.tasks.val, t.work ≠ .PartialBatch
 
@@ -34,43 +30,40 @@ structure Later (p q : Pending) : Prop extends Firm p q where
   kind : q.kind = p.kind
   allow : q.allow_missing = p.allow_missing
   missing : p.missing = true → q.missing = true
-  harmless : NoDestination p.tasks → Harmless p → Harmless q
   spares : Handled p → Spares p q
 
-theorem Later.refl (p : Pending) : Later p p := ⟨.refl p, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id, fun _ => .refl p⟩
+theorem Later.refl (p : Pending) : Later p p := ⟨.refl p, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => .refl p⟩
 theorem Later.trans {p q r : Pending} (a : Later p q) (b : Later q r) : Later p r :=
   ⟨a.toFirm.trans b.toFirm, b.tasks.trans a.tasks, b.rules.trans a.rules, b.predicates.trans a.predicates, b.errors.trans a.errors, b.subject.trans a.subject,
     b.revision.trans a.revision, b.invalid.trans a.invalid, b.kind.trans a.kind, b.allow.trans a.allow, fun h => b.missing (a.missing h),
-    fun n h => b.harmless (a.tasks.symm ▸ n) (a.harmless n h),
     fun h => (a.spares h).trans (b.spares fun m => by rw [a.tasks]; exact h (a.mode.symm.trans m))⟩
 
 /-- A step that touches no task, no verdict and nothing of the batch takes nothing back. -/
 theorem Later.of_firm {p q : Pending} (f : Firm p q) (s : Spares p q) (h : Judged p q) : Later p q := by
   have same := h.same
-  refine ⟨f, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => ?_, fun _ => s⟩ <;> rw [same] <;> first | rfl | exact id
+  refine ⟨f, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => s⟩ <;> rw [same] <;> first | rfl | exact id
 
 theorem Later.cursor (p : Pending) (i : Std.Usize) : Later p {p with cursor := i} :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun _ => id, id, fun h => h.moved rfl rfl rfl rfl rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id, fun _ => .same rfl rfl rfl⟩
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun _ => id, id, fun h => h.moved rfl rfl rfl rfl rfl (Nat.le_refl _), fun _ => rfl, fun _ => id, fun _ => id⟩,
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => .same rfl rfl rfl⟩
 
 theorem Later.finding (p : Pending) (i : Std.Usize) (s : server.Status) (plain : p.partial = false → Review (some s)) : Later p (WithFinding p i s) :=
   ⟨failed_firm p i s,
-    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id, fun _ => .set i s plain⟩
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => .set i s plain⟩
 theorem Later.effect (p : Pending) (i : Std.Usize) (e : server.Effect) (quiet : NoDestination p.tasks → Quiet e) : Later p (WithEffect p i e) :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, by simp [WithEffect], Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun _ => id, id, fun h => h.moved rfl rfl rfl rfl rfl⟩,
-    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun n h x m => by
-    change x ∈ (p.effects.set i e).val at m
-    rw [Slice.set_val] at m
-    rcases List.mem_or_eq_of_mem_set m with m | rfl
-    · exact h x m
-    · exact quiet n, fun _ => .same rfl rfl rfl⟩
+  ⟨effect_firm p i e fun no _ => quiet no,
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => .same rfl rfl rfl⟩
 theorem Later.absent (p : Pending) : Later p {p with missing := true} :=
-  ⟨gone_firm p, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => id, fun _ => .same rfl rfl rfl⟩
+  ⟨gone_firm p, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => .same rfl rfl rfl⟩
 theorem Later.parents (p : Pending) (names) : Later p {p with parents := some names} :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun _ => id, id, fun h => h.moved rfl rfl rfl rfl rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id, fun _ => .same rfl rfl rfl⟩
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun _ => id, id, fun h => h.moved rfl rfl rfl rfl rfl (Nat.le_refl _), fun _ => rfl, fun _ => id, fun _ => id⟩,
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => .same rfl rfl rfl⟩
 theorem Later.selected (p : Pending) (names) : Later p {p with selected := names} :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun _ => id, id, fun h => h.moved rfl rfl rfl rfl rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id, fun _ => .same rfl rfl rfl⟩
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun _ => id, id, fun h => h.moved rfl rfl rfl rfl rfl (Nat.le_refl _), fun _ => rfl, fun _ => id, fun _ => id⟩,
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => .same rfl rfl rfl⟩
 theorem Later.alerted (p : Pending) (alerts) : Later p {p with alerts := alerts} :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun _ => id, id, fun h => h.moved rfl rfl rfl rfl rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id, fun _ => .same rfl rfl rfl⟩
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun _ => id, id, fun h => h.moved rfl rfl rfl rfl rfl (Nat.le_refl _), fun _ => rfl, fun _ => id, fun _ => id⟩,
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => .same rfl rfl rfl⟩
 theorem Later.explained (p item group order denial) : Later p (Explained p item group order denial) := .of_firm (explained_firm ..) (explained_spares ..) (explained_judged ..)
 theorem Later.refuse {p item} (cause : Caused p item) : Later p (RefuseNow p item) := .of_firm (refuse_firm cause) (refused_spares ..) (refused_judged ..)
 
@@ -79,20 +72,20 @@ theorem Later.concealed {p item} (cause : Caused p item) : Later p (ConcealNow p
 
 /-! ## One piece of evidence -/
 
-/-- What a step that did not find a row leaves: the request it was for has failed, or the call reports the absence, or a delete may find nothing. -/
+/-- What a step that did not find a row leaves: the request it was for goes without it, or the call reports the absence, or a delete may find nothing. -/
 def Lost (p q : Pending) (item : Option Std.Usize) (addressed : Bool) : Prop :=
-  (∃ i, item = some i ∧ Failed q i.val) ∨
-    item = none ∧ q.verdict.absent = true ∧ (q.missing = true ∨ addressed = true ∧ p.kind = .Delete ∧ p.allow_missing = true ∧
-      (NoDestination p.tasks → p.effects.val.length ≤ 1 → Harmless q))
+  (∃ i, item = some i ∧ Without q i (addressed = true)) ∨
+    item = none ∧ q.verdict.absent = true ∧ (q.missing = true ∨ addressed = true ∧ Enforcement.Spares p)
 
 theorem Lost.from {p r q item own} (h : Lost r q item own) (l : Later p r) : Lost p q item own :=
-  h.imp_right (.imp_right (.imp_right (.imp_right fun ⟨own, del, allow, quiet⟩ =>
-    ⟨own, l.kind.symm.trans del, l.allow.symm.trans allow, fun no few => quiet (by rw [l.tasks]; exact no) (by rw [l.proposals]; exact few)⟩)))
+  h.imp_right (.imp_right (.imp_right (.imp_right (.imp_right fun ⟨allow, del⟩ => ⟨l.allow.symm.trans allow, l.kind.symm.trans del⟩))))
 
 /-- What an item says about the row it did not find. -/
-theorem absent_later {p : Pending} {i : Std.Usize} {q} (h : AbsentItem p i q) (lt : i.val < p.statuses.val.length) : Later p q ∧ Failed q i.val := by
-  refine ⟨?_, absent_failed h lt⟩
-  rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩
+theorem absent_later {p : Pending} {i : Std.Usize} {addressed q} (h : AbsentItem p addressed i q) (at_ : Placed p (some i))
+    (gone : (VerdictOf p (some i)).absent = true) : Later p q ∧ Without q i (addressed = true) := by
+  refine ⟨?_, absent_without h at_ gone⟩
+  rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩
+  · exact .effect _ _ _ fun _ => .inl rfl
   · exact .refl _
   · exact .finding _ _ _ fun _ => .inr rfl
 
@@ -100,28 +93,16 @@ theorem absent_later {p : Pending} {i : Std.Usize} {q} (h : AbsentItem p i q) (l
 theorem lacked {p item addressed q} (h : Lacks p item addressed q) (at_ : Placed p item) : Later p q ∧ Lost p q item addressed := by
   have first : Later p (MissNow p item) := .missed ..
   suffices rest : Later (MissNow p item) q ∧ Lost (MissNow p item) q item addressed from ⟨first.trans rest.1, rest.2.from first⟩
+  have gone := missed_at at_
   replace at_ := first.placed at_
-  have gone : item = none → (MissNow p item).verdict.absent = true := fun e => by subst e; exact missed_absent p
   unfold Lacks at h
   generalize MissNow p item = p at h at_ gone
   cases item with
-  | some i => have := absent_later h (at_.status i rfl); exact ⟨this.1, .inl ⟨i, rfl, this.2⟩⟩
+  | some i => have := absent_later h at_ gone; exact ⟨this.1, .inl ⟨i, rfl, this.2⟩⟩
   | none =>
-    rcases h with ⟨⟨own, delete, allow⟩, rfl⟩ | ⟨_, rfl⟩
-    · suffices still : Later p (Spared p) ∧ (p.effects.val.length ≤ 1 → Harmless (Spared p)) from
-        ⟨still.1, .inr ⟨rfl, (still.1.astray True ⟨gone rfl, .inr trivial⟩).1, .inr ⟨own, delete, allow, fun _ => still.2⟩⟩⟩
-      unfold Spared
-      split
-      · rename_i one
-        refine ⟨.effect _ _ _ fun _ => .inl rfl, fun _ e me => ?_⟩
-        change e ∈ (p.effects.set FirstSlot _).val at me
-        rw [Slice.set_val] at me
-        obtain ⟨x, only⟩ := List.length_eq_one_iff.mp one
-        rw [only] at me
-        exact .inl (List.mem_singleton.mp me)
-      · refine ⟨.refl _, fun few e me => ?_⟩
-        rw [List.eq_nil_of_length_eq_zero (by omega : p.effects.val.length = 0)] at me; cases me
-    · exact ⟨.absent p, .inr ⟨rfl, gone rfl, .inl rfl⟩⟩
+    rcases h with ⟨allowed, rfl⟩ | ⟨_, rfl⟩
+    · exact ⟨.refl _, .inr ⟨rfl, gone, .inr allowed⟩⟩
+    · exact ⟨.absent p, .inr ⟨rfl, gone, .inl rfl⟩⟩
 
 /-- **A lost row leaves nothing to release**, except where a delete may find nothing. -/
 theorem lost {p item addressed q} (h : Loses p item addressed q) (at_ : Placed p item) (o : item ≠ none → OuterFirst p) :
@@ -166,7 +147,7 @@ theorem needs_seen {row absent n ns p q} (h : Through (fun _ => ObservesNeed row
     · exact ⟨_, _, .refl _, later, step⟩
     · obtain ⟨r, r', a, b, c⟩ := all y my; exact ⟨r, r', first.trans a, b, c⟩
 
-theorem unplaced (p : Pending) : Placed p none := ⟨nofun, nofun⟩
+theorem unplaced (p : Pending) : Placed p none := ⟨nofun, nofun, nofun⟩
 
 /-- A row that was read answers each requirement that waited for it. -/
 theorem row_seen {t row p q} (h : ObservesRow t row p q) (sound : ∀ x ∈ t.needs.val, Sound p t x) :
@@ -338,8 +319,8 @@ theorem applied {p t e q} (h : AppliesFor p t e (.Ok (),q)) (here : t ∈ p.task
     rcases h with ⟨_, r, statuses, h, eq⟩ | ⟨_, h⟩
     · cases eq
       obtain ⟨len, keep, open_⟩ := recorded h
-      exact ⟨⟨rfl, rfl, rfl, len, rfl, rfl, Nat.le_refl _, keep, fun _ => id, id, fun _ => id, fun _ => id, id, fun h => h.moved rfl rfl rfl rfl len⟩,
-        rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun _ => id, fun h => ⟨rfl, fun m => (h m t here work).elim, fun m => (h m t here work).elim⟩⟩
+      exact ⟨⟨rfl, rfl, rfl, len, rfl, rfl, Nat.le_refl _, keep, fun _ => id, id, fun _ => id, fun _ => id, id, fun h => h.moved rfl rfl rfl rfl len (Nat.le_refl _), fun _ => rfl, fun _ => id, fun _ => id⟩,
+        rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id, fun h => ⟨rfl, fun m => (h m t here work).elim, fun m => (h m t here work).elim⟩⟩
     · cases h
   all_goals cases h
 

@@ -80,7 +80,7 @@ structure Sized (i : Nat) (v : Slots) : Prop where
 def Append (b : BatchSetup) (it : request.Item) (v : Slots) (st : Option server.Status)
     (out : Sum Slots Pending) :=
   ∃ statuses : Slice (Option server.Status), statuses.val = v.2.1.val ++ [st] ∧
-  ∃ order : Slice server.verdict.Verdict, order.val = v.2.2.val ++ [NoVerdict] ∧
+  ∃ order : Slice server.verdict.Verdict, order.val = v.2.2.val ++ [Unheard it.allow_missing] ∧
   ∃ e, ItemEffect b.method it e ∧
   ∃ effects : Slice server.Effect, effects.val = v.1.val ++ [e] ∧ out = .inl (effects,statuses,order)
 
@@ -110,7 +110,7 @@ private theorem append (b : BatchSetup) (it : request.Item) (v : Slots) (st : Op
     (i j : Std.Usize) (inc : j.val = i.val + 1) (size : Sized i.val v) :
     Gives (PassView cursor pack j) (do
       let statuses ← alloc.vec.Vec.push v.2.1 st
-      let fresh ← server.verdict.Verdict.open
+      let fresh ← server.verdict.Verdict.open it.allow_missing
       let order ← alloc.vec.Vec.push v.2.2 fresh
       let e ← server.flow.item_effect b.method it
       let effects ← alloc.vec.Vec.push v.1 e
@@ -119,7 +119,7 @@ private theorem append (b : BatchSetup) (it : request.Item) (v : Slots) (st : Op
   have limit := j.bound
   unfold Append
   refine bind_fact (append_result _ _ (by rw [size.status];omega)) (fun _ _ => ?_)
-  refine known verdict_open (bind_fact (append_result _ _ (by rw [size.order];omega)) (fun _ _ => ?_))
+  refine known (verdict_open _) (bind_fact (append_result _ _ (by rw [size.order];omega)) (fun _ _ => ?_))
   refine bind_fact (item_effect _ _) (fun _ _ => ?_)
   refine bind_fact (append_result _ _ (by rw [size.effects];omega)) (fun _ _ => ?_)
   exact known (advance_known i j inc) (ret (PassView.more (t := (_,_,_))))

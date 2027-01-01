@@ -338,7 +338,7 @@ private theorem many_matches {p : Pending} {n : Need} (at_ : Placed p n.item) (p
   have push : Vec.push p.alerts (ResolutionAlert key) = .ok alerts := Vec.push_eq_ok_iff.mpr rfl
   have only (v : Vec policy.Alert) : v.val = p.alerts.val ++ [ResolutionAlert key] ↔ v = alerts :=
     ⟨fun eq => Slice.val_inj (show v.val = alerts.val from eq), fun h => h.symm ▸ rfl⟩
-  have placed : Placed {p with alerts} n.item := ⟨at_.verdict, at_.status⟩
+  have placed : Placed {p with alerts} n.item := ⟨at_.verdict, at_.status, at_.effect⟩
   rw [push, bind_ok]
   cases a : n.addressed with
   | true =>
@@ -444,7 +444,7 @@ private theorem hidden_matches {p : Pending} {t : Task} (taskAt : p.tasks.val[p.
     have only (v : Vec policy.Alert) : v.val = p.alerts.val ++ [ResolutionAlert key] ↔ v = alerts :=
       ⟨fun eq => Slice.val_inj (show v.val = alerts.val from eq), fun h => h.symm ▸ rfl⟩
     simp only [many, ite_true, push, bind_ok]
-    exact (loses_then (p := {p with alerts}) ⟨at_.verdict, at_.status⟩).same fun out => by simp only [only, exists_eq_left]
+    exact (loses_then (p := {p with alerts}) ⟨at_.verdict, at_.status, at_.effect⟩).same fun out => by simp only [only, exists_eq_left]
 
 set_option linter.unusedSimpArgs false in
 theorem resolve_exact {p : Pending} (safe : Resumable p) {t : Task}

@@ -568,9 +568,9 @@ enum ReadKind {
 
 /// Effects permitted only by a [`Ready`] result. The host performs them.
 ///
-/// The library asks the host about a collision before it releases a Create, a
-/// BatchCreate or the first destination of a custom method that is not a
-/// batch. Any other destination has its permissions checked, but the handler
+/// The library asks the host about a collision before it releases a Create, or
+/// the first destination of a custom method, also for each item of a batch and
+/// for a stream. Any other destination has its permissions checked, but the handler
 /// must check its name and answer a collision as §4.3 requires. That includes
 /// one whose permission is checked on the parent of a name in the request.
 ///
@@ -1086,13 +1086,21 @@ fn item_status(
         }
         return Some(Status::denied(domain, key, ""));
     }
-    if matches!(item.address, Some(Address::Missing(_))) || has_missing(&item.checks) {
+    if item_missing(method, item) {
         return Some(Status::not_found(domain));
     }
     if item.invalid {
         return Some(Status::invalid_argument(domain));
     }
     None
+}
+
+/// Whether the item fails because a name of it leads nowhere.
+fn item_missing(method: &Method, item: &request::Item) -> bool {
+    if item.allow_missing {
+        return flow::misses_another(method, &item.checks);
+    }
+    flow::names_nothing(&item.address, &item.checks)
 }
 
 fn wildcard_get(method: &Method) -> bool {
@@ -1634,9 +1642,29 @@ fn declares_upsert(checks: &[Check]) -> bool {
 }
 
 fn read_kind(method: &Method, checks: &[Check]) -> ReadKind {
-    if let Some(address) = &method.address {
-        return read_kind_for(address.operation);
+    match &method.address {
+        Some(address) => read_kind_for(address.operation),
+        None => declared_kind(method, checks),
     }
+}
+
+/// Only the shape of a batch method says what it does to each item. Beside any
+/// other, the item's own permission does.
+fn item_kind(method: &Method, checks: &[Check]) -> ReadKind {
+    match item_operation(method) {
+        Some(operation) => read_kind_for(operation),
+        None => declared_kind(method, checks),
+    }
+}
+
+fn item_operation(method: &Method) -> Option<Standard> {
+    match &method.address {
+        Some(address) if address.binding.per_item => Some(address.operation),
+        _ => None,
+    }
+}
+
+fn declared_kind(method: &Method, checks: &[Check]) -> ReadKind {
     if method.server_streaming {
         return ReadKind::OpenStream;
     }

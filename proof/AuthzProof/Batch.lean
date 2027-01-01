@@ -9,12 +9,15 @@ open Aeneas.Bounded authz server.flow
 namespace AuthzProof.Enforcement
 open Gives SchemaRules Grants BatchSetup
 
+/-- A request without items is malformed, but a resource that it names and that is not there is reported first. In a partial batch the
+    parent belongs to the items, of which there are none. -/
 def EmptyBatch (b : BatchSetup) : Pending → Prop :=
   let base := b.frame b.start
   match b.plan.blank with
   | none => (· = b.deferred base)
   | some blank => Pick (ReportsUnbindable b.region blank b.authority.rules.val (Boundaries b.server))
-      (· = {base with invalid := true}) (· = b.deferred base)
+      (fun q => ∃ r, RequestsOperation {base with invalid := true} b.method b.plan r ∧
+        Pick (r.partial = true) (· = r) (RequestsParent r b.server.store.catalog b.plan b.denial) q) (· = b.deferred base)
 
 def Batch (p : Pending) (s : server.Server) (a : server.Authority)
     (m : descriptor.Method) (plan : request.Plan) (q : Pending) :=
@@ -28,6 +31,7 @@ def Batch (p : Pending) (s : server.Server) (a : server.Authority)
 structure BatchInputs (p : Pending) (a : server.Authority)
     (m : descriptor.Method) (plan : request.Plan) (cost : Nat) : Prop where
   base : BeforeEffects a cost p
+  operation : ∀ x ∈ plan.operation.val, CheckInput x
   parent : ∀ x, plan.parent = some x → CheckInput x
   checks : ∀ it ∈ plan.items.val, ∀ x ∈ it.checks.val, CheckInput x
   named : ∀ it ∈ plan.items.val, ∀ n, it.address = some (.Concrete n) → Canonical n
@@ -38,21 +42,39 @@ structure BatchInputs (p : Pending) (a : server.Authority)
 theorem BatchInputs.ready {p a m plan cost} (h : BatchInputs p a m plan cost)
     (s : server.Server) {key} (primary : Primary m key) (denial region mode) (ne : plan.items.val ≠ []) :
     ReadyForItems ⟨p,s,a,m,plan,key,denial,region,mode⟩ cost :=
-  ⟨h.base,List.length_pos_iff.mpr ne,h.checks,h.named,primary,h.size,h.rules,h.space⟩
+  ⟨h.base,List.length_pos_iff.mpr ne,h.operation,h.checks,h.named,primary,h.size,h.rules,h.space⟩
+
+/-- A batch without items has no slots, so only checks and rows can be in its queue. -/
+theorem Slotted.bare {a v p} (h : Slotted a 0 v p) (small : v ≤ TaskMax) (checks : ChecksOnly p.tasks) : Framed p :=
+  ⟨⟨h.order.trans h.statuses.symm,.inl (List.length_eq_zero_iff.mp h.statuses),by
+      rw [h.statuses]; exact fun t mem => (h.queue.all t mem).valid⟩,fun _ => checks,by
+    have := h.queue.size; have := h.alerts; have := call_room; omega,h.parents⟩
+
+theorem EmptyBatch.slotted {b : BatchSetup} {cost q} (h : EmptyBatch b q) (base : BeforeEffects b.authority cost b.initial) :
+    Slotted b.authority 0 (cost+2) q ∧ ChecksOnly q.tasks := by
+  have start : Slotted b.authority 0 cost (b.frame b.start) :=
+    ⟨base.queue,List.length_eq_zero_iff.mpr base.statuses,List.length_eq_zero_iff.mpr base.order,
+      List.length_eq_zero_iff.mpr base.effects,base.alerts,base.parents,base.opened⟩
+  have stops : Slotted b.authority 0 (cost+2) (b.deferred (b.frame b.start)) ∧ ChecksOnly (b.deferred (b.frame b.start)).tasks :=
+    ⟨{ start.more (Nat.le_add_right _ 2) with },base.outer⟩
+  unfold EmptyBatch at h
+  cases blank : b.plan.blank <;> rw [blank] at h <;> dsimp only at h
+  · subst h; exact stops
+  rcases h with ⟨_,r,operation,h⟩ | ⟨_,rfl⟩
+  · have told : Slotted b.authority 0 cost {b.frame b.start with invalid := true} := { start with }
+    have first := told.held (operation.keeps told.queue).held
+    have checks : ChecksOnly r.tasks := operation.checks_only base.outer
+    rcases h with ⟨_,rfl⟩ | ⟨_,h⟩
+    · exact ⟨first.more (Nat.le_succ _),checks⟩
+    · exact ⟨first.held (h.keeps first.queue).held,h.checks_only checks⟩
+  · exact stops
 
 theorem Batch.framed {p s a m plan q cost} (h : Batch p s a m plan q)
     (inputs : BatchInputs p a m plan cost) : Framed q := by
   obtain ⟨key,primary,diag,_,mode,_,region,_,h⟩ := h
   rcases h with ⟨_,empty⟩ | ⟨ne,done⟩
-  · unfold EmptyBatch at empty
-    dsimp only at empty
-    have base := inputs.base
-    cases blank : plan.blank <;> rw [blank] at empty <;> dsimp only at empty
-    all_goals first | subst q | rcases empty with ⟨_,rfl⟩ | ⟨_,rfl⟩
-    all_goals
-      refine ⟨⟨?_,.inl base.statuses,?_⟩,fun _ => base.outer,base.fits (by have := inputs.space;omega),base.parents⟩
-      · exact (List.length_eq_zero_iff.mpr base.order).trans (List.length_eq_zero_iff.mpr base.statuses).symm
-      exact fun t mem => ((base.queue.all t mem).more (Nat.zero_le _) (Nat.le_refl _)).valid
+  · obtain ⟨slotted,checks⟩ := empty.slotted inputs.base
+    exact slotted.bare (by have := inputs.space; unfold Work at this; omega) checks
   exact (screened (inputs.ready s primary diag region mode ne)).2 q done
 
 set_option maxHeartbeats 1000000 in
@@ -74,7 +96,17 @@ theorem batch {p a m plan cost} (s : server.Server) (h : BatchInputs p a m plan 
     | none => exact ret rfl
     | some blank =>
       obtain ⟨_,run,meaning⟩ := may_report_unbindable region blank a.rules (Boundaries s)
-      exact known (boundaries_for s) (known run (pick_iff meaning (fun _ => ret rfl) (fun _ => ret rfl)))
+      refine known (boundaries_for s) (known run (pick_iff meaning (fun _ => ?_) (fun _ => ret rfl)))
+      let b : BatchSetup := ⟨p,s,a,m,plan,key,diag,region,mode⟩
+      have cap := h.space; have := call_room
+      unfold Work at cap
+      have told : Slotted a 0 cost {b.frame b.start with invalid := true} :=
+        ⟨h.base.queue,List.length_eq_zero_iff.mpr h.base.statuses,List.length_eq_zero_iff.mpr h.base.order,
+          List.length_eq_zero_iff.mpr h.base.effects,h.base.alerts,h.base.parents,h.base.opened⟩
+      refine bind_fact (request_operation {b.frame b.start with invalid := true} m plan h.operation
+        (by have := told.queue.size; omega) told.opened) (fun r asked => ?_)
+      have first := told.held (asked.keeps told.queue).held
+      exact pick (fun _ => ret rfl) (fun _ => request_parent r s plan diag (by have := first.queue.size; omega) first.opened)
   obtain ⟨_,q,run,rfl,spec⟩ := (screened (h.ready s chosen diag region mode ne)).1
   refine known run ?_
   exact ⟨q,q,rfl,rfl,spec⟩

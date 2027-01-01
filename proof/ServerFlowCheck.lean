@@ -91,14 +91,16 @@ def demand (n : name.Name) : server.point.Demand :=
 def undisclosed : Std.U8 := ⟨0,by decide⟩
 def independent : Std.U8 := ⟨1,by decide⟩
 def matched : Std.U8 := ⟨2,by decide⟩
-def undecided : Verdict := ⟨false,false,false,none⟩
+def undecided : Verdict := { spares := false, refused := false, absent := false, concealed := false, first := none }
 def cause (group : Std.U8) (order : Std.Usize) (denial : server.Status) : Option Cause := some ⟨group,order,denial⟩
 /-- What is left to do, with nothing required of a row. -/
 def job (work : server.Obligation) (denial : server.Status) (release : Release := .CheckOnly) : Task :=
-  { work, denial, needs := ⟨[],by decide⟩, release, reads := ⟨[],by decide⟩ }
+  { work, denial, needs := ⟨[],by decide⟩, release, reads := ⟨[],by decide⟩, required := false }
+/-- What the call acts on has to exist, whatever else is asked of its row. -/
 def task (n : name.Name) (diagnostic : server.Status) (key : Str) (visible : Bool)
     (order : Std.Usize) (addressed : Bool) : Task :=
   { job (.Read (demand n)) diagnostic with
+    required := addressed
     needs := ⟨[{ key, denial := diagnostic, item := none, group := if addressed then matched else independent, order,
                  disclose := visible, addressed, role := .Known }],by change 1 < UScalarTy.Usize.size; decide⟩ }
 /-- Without a List permission the caller may not learn that the addressed row is absent, which is known at once. -/
@@ -108,7 +110,7 @@ def requestRows (rules : Slice policy.Rule) (visible : Bool) : Pending := {
   tasks := ⟨[task left denyLeft inspect visible ⟨0,by decide⟩ true,
       task right denyRight compareKey visible ⟨1,by decide⟩ false],by change 2 < UScalarTy.Usize.size; decide⟩
   cursor := ⟨0,by decide⟩, effects := ⟨[.Read left],by decide⟩, statuses := ⟨[],by decide⟩
-  verdict := ⟨false,false,false,if visible then none else cause undisclosed ⟨0,by decide⟩ denyLeft⟩
+  verdict := { undecided with first := if visible then none else cause undisclosed ⟨0,by decide⟩ denyLeft }
   verdicts := ⟨[],by decide⟩, batch_denial := none, outer := ⟨0,by decide⟩, refuse_after := none
   missing := false, «partial» := false, all_failed := t%"", invalid := false, allow_missing := false, kind := .Read
   parents := none, selected := ⟨[],by decide⟩, «open» := ⟨0,by decide⟩, batch := none }
@@ -116,9 +118,10 @@ def pointRead (rules : Slice policy.Rule) : server.point.PointRead :=
   ⟨demand left,denyLeft,revision,subject,rules,.FailClosed⟩
 def first := requestRows supplemented true
 def second : Pending := { first with cursor := ⟨1,by decide⟩ }
-def afterMiss : Pending := { second with missing := true, verdict := ⟨false,true,false,none⟩ }
+def afterMiss : Pending := { second with missing := true, verdict := { undecided with absent := true } }
+def denied : Verdict := { undecided with refused := true, first := cause matched ⟨0,by decide⟩ denyLeft }
 /-- The addressed row refuses the caller. The other field still decides which denial is told. -/
-def afterDenial : Pending := { second with verdict := ⟨true,false,false,cause matched ⟨0,by decide⟩ denyLeft⟩ }
+def afterDenial : Pending := { second with verdict := denied }
 def alert : policy.Alert := ⟨t%"widgets.get",left,.PrivateRule⟩
 kernel_reduction pending_alerts : Pending.impl.alerts {first with alerts := ⟨[alert],by decide⟩} = .ok ⟨[alert],by decide⟩
 def absent : Evidence := .Row ⟨left,revision,.Absent⟩
@@ -210,7 +213,7 @@ def partialBatch : Pending :=
   { first with
     «partial» := true, all_failed := t%"None of the requests succeeded.", statuses := ⟨[some denyLeft,none],by decide⟩,
     effects := ⟨[.Read left,.Read right],by decide⟩,
-    verdicts := ⟨[⟨true,false,false,cause matched ⟨0,by decide⟩ denyLeft⟩,undecided],by decide⟩,
+    verdicts := ⟨[denied,undecided],by decide⟩,
     tasks := ⟨[job .PartialBatch denyLeft],by decide⟩ }
 def failed : server.Status :=
   ⟨.AllFailed t%"None of the requests succeeded." ⟨[

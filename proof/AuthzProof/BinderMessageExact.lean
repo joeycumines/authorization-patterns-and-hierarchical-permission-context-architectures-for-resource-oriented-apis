@@ -819,14 +819,16 @@ theorem finalize_items_exact (m : request.Message) (d : descriptor.Method)
       Utf8Valid cfg.items.bytes.val ∧ cfg.items.bytes.val.length + 2 < UScalarTy.Usize.size ∧
       ∀ id, cfg.item_id = some id →
         Utf8Valid id.bytes.val ∧ id.bytes.val.length + 1 < UScalarTy.Usize.size) :
-    ∃ chosen, request.choose_ids m d items = .ok chosen ∧
+    ∃ chosen, request.complete_items m d items = .ok chosen ∧
     Gives Eq (request.bind_message_with_aliases_loop1 d.rpc d.input d.disposition d.effect
         d.requirements d.address d.batch d.item_filter d.server_streaming d.writer
         m chosen initial parent isPartial ⟨0, by decide⟩)
       (FinalItems m d (ItemDefect (HoistedConflict m) m d parent items.val isPartial) items.val isPartial initial) := by
-  obtain ⟨chosen, choosing, picked⟩ := choose_ids m d items fun b hb k => by
-    obtain ⟨bv, br, hid⟩ := batchOk b hb
-    exact chosen_item m b k (sound_readable sound) ⟨bv, br⟩ hid
+  obtain ⟨chosen, choosing, picked⟩ := complete_items m d items
+    (fun b hb k => by
+      obtain ⟨bv, br, hid⟩ := batchOk b hb
+      exact chosen_item m b k (sound_readable sound) ⟨bv, br⟩ hid)
+    (fun b hb k => deletes_missing m d b k sound (batchOk b hb).1 (batchOk b hb).2.1)
   have addressed := picked.addresses items.bound
   have count := picked.count
   refine ⟨chosen, choosing, ?_⟩
@@ -860,8 +862,8 @@ theorem finalize_items_exact (m : request.Message) (d : descriptor.Method)
         have named := picked.items i old _ ho (List.getElem?_eq_getElem lt')
         have marked := hdone i.val _ new (by omega) (List.getElem?_eq_getElem lt') hn
         have same := marked.same
-        exact ⟨by rw [same, named.1], by rw [same, named.1], by rw [same, named.1], by rw [same]; exact named.2,
-          marked.invalid.trans (by rw [named.1])⟩
+        exact ⟨by rw [same, named.same], by rw [same, named.same], by rw [same, named.same], by rw [same]; exact named.id,
+          by rw [same]; exact named.gone, marked.invalid.trans (by rw [named.same])⟩
       · refine hinv.trans ?_
         constructor
         · rintro (h | ⟨hp, j, it, _, hjt, hit⟩)
@@ -959,11 +961,17 @@ theorem finalize_items_exact (m : request.Message) (d : descriptor.Method)
           obtain ⟨bv, br, hid_ok⟩ := batchOk cfg hbat
           exact Gives.unique (chosen_item m cfg idx (sound_readable sound) ⟨bv, br⟩ hid_ok) h1 h2
       have hinv : x.invalid = y.invalid := Bool.eq_iff_iff.mpr (fa.invalid.trans fb.invalid.symm)
+      have hgone : x.allow_missing = y.allow_missing := by
+        have h1 := fa.gone; have h2 := fb.gone
+        unfold GoneAfter at h1 h2
+        cases hbat : d.batch with
+        | none => rw [hbat] at h1 h2; exact h1.trans h2.symm
+        | some cfg => rw [hbat] at h1 h2; exact Bool.eq_iff_iff.mpr (h1.trans h2.symm)
       have hxy : x = y := by
         have hc := fa.checks.trans fb.checks.symm
         have ha' := fa.address.trans fb.address.symm
         have hh := fa.hidden.trans fb.hidden.symm
-        exact congr (congr (congr (congr (congrArg request.Item.mk hid) hc) ha') hh) hinv
+        exact congr (congr (congr (congr (congr (congrArg request.Item.mk hid) hc) ha') hh) hgone) hinv
       rw [hx, hy, hxy]
     · rw [List.getElem?_eq_none (by rw [ha.count]; omega),
           List.getElem?_eq_none (by rw [hb.count]; omega)])

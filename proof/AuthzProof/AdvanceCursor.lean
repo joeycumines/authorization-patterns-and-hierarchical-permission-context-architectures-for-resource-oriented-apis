@@ -60,7 +60,7 @@ theorem is_settled {p : Pending} (order : p.verdicts.val.length = p.statuses.val
 theorem improves (v : server.verdict.Verdict) (t : Task) : Tests (server.flow.improves v t) (Improves v t) := by
   unfold server.flow.improves Improves
   simp only [Vec.deref_eq, core.slice.Slice.iter, bind_ok]
-  refine Scan.any (fun it => improves_loop.body v t.work t.denial t.needs t.release t.reads it) (fun n : Need => n.item = none ∧ Betters v t n) rfl
+  refine Scan.any (fun it => improves_loop.body v t.work t.denial t.needs t.release t.reads t.required it) (fun n : Need => n.item = none ∧ Betters v t n) rfl
     (fun n xs => ?_) t.needs.val
   obtain ⟨b, yields, means⟩ := explains_better v t n
   cases h : n.item <;> cases b <;> simp [improves_loop.body, core.slice.iter.IteratorSliceIter.next_cons, h,
@@ -75,7 +75,7 @@ private theorem settles_task {p : Pending} (aligned : Aligned p) (t : Task)
   · exact ⟨false, by simp [nil], by simp [nil]⟩
   simp only [nil, decide_false, Bool.false_eq_true, ite_false, Vec.deref_eq, core.slice.Slice.iter, bind_ok, ne_eq,
     not_false_eq_true, true_and]
-  change Tests (iterate (fun it => Pending.settles_loop.body p t.work t.denial t.needs t.release t.reads it) (t.needs.val.length + 1) ⟨t.needs.val⟩) _
+  change Tests (iterate (fun it => Pending.settles_loop.body p t.work t.denial t.needs t.release t.reads t.required it) (t.needs.val.length + 1) ⟨t.needs.val⟩) _
   generalize t.needs.val = xs at slots
   induction xs with
   | nil => exact ⟨true, rfl, by simp⟩

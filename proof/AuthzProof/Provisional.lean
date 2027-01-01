@@ -1,5 +1,6 @@
 module
 public import AuthzProof.Schedule
+public import AuthzProof.Upsert
 
 /-! A proposed effect is not permission. An explicit shaped address
     takes precedence over the active permission with highest priority.
@@ -68,28 +69,45 @@ theorem item_target (it : request.Item) : Gives Eq (server.item_target it) (Item
   | some addr =>
     cases addr <;> first | exact fallback | exact known (nameClone _) (ret rfl)
 
-def ItemEffect (m : descriptor.Method) (it : request.Item) (e : server.Effect) :=
-  ∃ target, ItemTarget it target ∧
-  match target with
-  | none => e = .NoChange
-  | some n => ∃ k, Kind m it.checks k ∧ e = Proposed n k
+/-- An item with a name that leads nowhere changes nothing, if it does not fail. -/
+def ItemEffect (m : descriptor.Method) (it : request.Item) : server.Effect → Prop :=
+  Pick (NamesNothing it.address it.checks.val) (· = .NoChange) fun e =>
+    ∃ target, ItemTarget it target ∧
+    match target with
+    | none => e = .NoChange
+    | some n => ∃ k, ItemKind m it.checks k ∧ e = Proposed n k
 
 theorem item_effect (m : descriptor.Method) (it : request.Item) :
     Gives Eq (server.flow.item_effect m it) (ItemEffect m it) := by
   unfold server.flow.item_effect ItemEffect
+  obtain ⟨_,nothing,means⟩ := names_nothing it.address it.checks
+  refine known nothing (pick_iff means (fun _ => ret rfl) (fun _ => ?_))
   refine bind_fact (item_target it) (fun target _ => ?_)
   cases target with
   | none => exact ret rfl
   | some n =>
-    refine bind_fact (kind m it.checks) (fun k _ => ?_)
+    refine bind_fact (item_kind m it.checks) (fun k _ => ?_)
     rw [proposed];exact ret rfl
+
+/-- The check is for creating what it is on. -/
+def CreatesTarget (c : request.Check) : Prop :=
+  c.permission.class = descriptor.AccessClass.Create ∧ ResourceTarget c.target
+
+theorem creates_target (c : request.Check) : Tests (server.flow.creates_target c) (CreatesTarget c) := by
+  obtain ⟨b,cls,isCls⟩ := is_class c.permission.class .Create
+  obtain ⟨r,res,isRes⟩ := resource_target c.target
+  unfold server.flow.creates_target CreatesTarget
+  simp only [cls,bind_ok]
+  cases b
+  · exact ⟨false,rfl,by simp [← isCls]⟩
+  · exact ⟨r,res,by simp [← isCls,isRes]⟩
 
 /-- The call's own target is a resource that need not exist yet. A shape
     settles this; otherwise the action does (§4.2 rule 9). -/
 def CreatesNamed (m : descriptor.Method) (act : request.Check) :=
   match m.address with
   | some a => a.operation = descriptor.Standard.Create
-  | none => act.permission.class = descriptor.AccessClass.Create ∧ ResourceTarget act.target
+  | none => CreatesTarget act
 
 theorem creates_named (m : descriptor.Method) (act : request.Check) :
     Tests (server.flow.creates_named m act) (CreatesNamed m act) := by
@@ -98,20 +116,34 @@ theorem creates_named (m : descriptor.Method) (act : request.Check) :
   | some a =>
     obtain ⟨b,run,iff⟩ := shaped m .Create
     exact ⟨b,by simpa [core.option.Option.is_some] using run,by simp [iff,Shaped,addr]⟩
-  | none =>
-    obtain ⟨b,cls,isCls⟩ := is_class act.permission.class .Create
-    obtain ⟨r,res,isRes⟩ := resource_target act.target
-    simp only [core.option.Option.is_some,Option.isSome_none,Bool.false_eq_true,ite_false,cls,bind_ok]
-    cases b
-    · exact ⟨false,rfl,by simp [← isCls]⟩
-    exact ⟨r,res,by simp [← isCls,isRes]⟩
+  | none => simpa only [core.option.Option.is_some,Option.isSome_none,Bool.false_eq_true,ite_false] using creates_target act
 
-/-- A row whose existence is still to be read decides between a refusal and
-    a missing resource, unless the call creates it. -/
+/-- The call fails without the row that task `i` reads. -/
+def Needed (p : Pending) (i : Std.Usize) (q : Pending) : Prop :=
+  ∃ t, p.tasks.val[i.val]? = some t ∧ q = {p with tasks := p.tasks.set i {t with required := true}}
+
+/-- The row is read, if it is not already. -/
+def RequestsRow (p : Pending) (n : name.Name) (diag : server.Status) (needed : Prop) (q : Pending) : Prop :=
+  ∃ out, Placement p n diag out ∧ Pick needed (Needed out.2 out.1) (· = out.2) q
+
+theorem request_row (p : Pending) (n : name.Name) (diag : server.Status) {required : Bool} {needed : Prop} (means : required = true ↔ needed)
+    (room : p.tasks.val.length+1 < UScalarTy.Usize.size) (opened : Opened p) :
+    Gives Eq (Pending.request_row p n diag required) (RequestsRow p n diag needed) := by
+  unfold Pending.request_row RequestsRow
+  refine bind_fact (row_index p n diag room opened) ?_
+  rintro ⟨i,q⟩ place
+  refine pick_iff means (fun _ => ?_) (fun _ => ret rfl)
+  obtain ⟨t,_,at_,_⟩ := place.read
+  have lt := (List.getElem?_eq_some_iff.mp at_).1
+  have here : t = q.tasks.val[i.val] := (Option.some.inj ((List.getElem?_eq_getElem lt).symm.trans at_)).symm
+  simp only [alloc.vec.Vec.index_mut_usize_eq,alloc.vec.Vec.deref_eq,Slice.index_mut_usize_of_lt _ _ lt,bind_ok,← here]
+  exact (ret rfl).same fun out => by simp [Needed,at_]
+
+/-- What the call acts on has to exist, unless the call creates it. If the call only may create it, the row still decides between
+    a refusal and a missing resource. -/
 def Membership (p : Pending) (m : descriptor.Method) (n : name.Name) (act : request.Check)
     (diag : server.Status) :=
-  Pick (n.segments.val = [] ∨ CreatesNamed m act) (· = p)
-    (fun state => ∃ i, Placement p n diag (i,state))
+  Pick (n.segments.val = [] ∨ CreatesNamed m act) (· = p) (RequestsRow p n diag (¬ Upserts p none))
 
 theorem membership (p : Pending) (m : descriptor.Method) (n : name.Name) (act : request.Check)
     (diag : server.Status)
@@ -122,15 +154,36 @@ theorem membership (p : Pending) (m : descriptor.Method) (n : name.Name) (act : 
   rw [pick_or]
   refine known (empty n.segments) (pick_iff decide_eq_true_iff (fun _ => ret rfl) (fun _ => ?_))
   refine known run (pick_iff iff (fun _ => ret rfl) (fun _ => ?_))
-  obtain ⟨⟨i,q⟩,_,call,rfl,unique⟩ := row_index p n diag room opened
-  refine known call ?_
-  exact (ret rfl).same (by intro; simp [unique])
+  obtain ⟨u,upsert,means⟩ := upserts p none
+  exact known upsert (request_row p n diag (by simp [← means]) room opened)
+
+theorem Needed.queue {a slots cost p i q} (h : Needed p i q) (all : Queue a slots cost p.tasks) : Queue a slots cost q.tasks := by
+  obtain ⟨t,at_,rfl⟩ := h
+  refine ⟨by simpa using all.size,fun u mem => ?_⟩
+  change u ∈ (p.tasks.set i _).val at mem
+  rw [Slice.set_val] at mem
+  rcases List.mem_or_eq_of_mem_set mem with old | rfl
+  · exact all.all u old
+  · obtain ⟨⟨needs,places,named⟩,count,demand⟩ := all.all t (List.mem_of_getElem? at_)
+    exact ⟨⟨needs,places,named⟩,count,demand⟩
+
+theorem RequestsRow.keeps {a slots cost p n diag needed state} (h : RequestsRow p n diag needed state)
+    (q : Queue a slots cost p.tasks) : Added a slots (cost+1) p state := by
+  obtain ⟨⟨i,next⟩,place,h⟩ := h
+  obtain ⟨queue,_,same⟩ := q.row place
+  have more := place.grows
+  dsimp only at queue same h more
+  rcases h with ⟨_,h⟩ | ⟨_,rfl⟩
+  · refine ⟨h.queue queue,?_,?_⟩ <;> obtain ⟨t,_,rfl⟩ := h
+    · exact congrArg (fun r : Pending => {r with tasks := next.tasks.set i {t with required := true}}) same
+    · simpa using more
+  · exact ⟨queue,same,more⟩
 
 theorem Membership.keeps {a slots cost p m n act diag state} (h : Membership p m n act diag state)
     (q : Queue a slots cost p.tasks) : Added a slots (cost+1) p state := by
-  rcases h with ⟨_,rfl⟩ | ⟨_,i,place⟩
+  rcases h with ⟨_,rfl⟩ | ⟨_,h⟩
   · exact .refl (q.more (Nat.le_refl _) (Nat.le_succ _))
-  exact ⟨(q.row place).1,(q.row place).2.2,place.grows⟩
+  · exact h.keeps q
 
 def ConcreteParents (c : request.Check) : Option (Slice name.Name) :=
   match c.target, c.address with

@@ -5,8 +5,8 @@ use authz::Name;
 use authz::context::{Profile, Projection};
 use authz::descriptor::{AccessClass, Catalog, PartialSuccess};
 use authz::policy::{Boundary, Policy, VisibleParent};
-use authz::policy::{ErrorPolicy, Grant, Selection, Selector};
-use authz::server::{Code, Effect, Handlers, Obligation, Server, Status, Step};
+use authz::policy::{ErrorPolicy, Facts, Grant, Selection, Selector};
+use authz::server::{Code, Effect, Evidence, Handlers, Obligation, Presence, Server, Status, Step};
 
 use crate::support::desc::*;
 use crate::support::*;
@@ -37,11 +37,10 @@ fn indexed(catalog: Catalog, policy: Policy) -> Server {
     indexed_server_with(catalog, policy, ErrorPolicy::FailClosed)
 }
 
+/// What a batch is refused with if every resource that it asks for exists.
 fn refusal(server: &Server, rpc: &str, body: Vec<u8>) -> Option<Status> {
-    server
-        .pin(&caller(), "r1")
-        .and_then(|pin| pin.authorize(call(rpc, body).as_call()))
-        .err()
+    let pin = server.pin(&caller(), "r1").unwrap();
+    with_rows(pin.authorize(call(rpc, body).as_call()), &[]).err()
 }
 
 fn code(server: &Server, rpc: &str, body: Vec<u8>) -> Option<Code> {
@@ -71,6 +70,160 @@ fn team_boundary(key: &str) -> Boundary {
         key: text(key),
         level: pattern(&["companies", "{company}", "teams", "{team}"]),
     }
+}
+
+/// The resources that a call asks for, without more than whether they exist, and
+/// what it is refused with if these are missing.
+fn lacking(server: &Server, rpc: &str, body: &[u8], missing: &[&str]) -> (Vec<String>, Code) {
+    let pin = server.pin(&caller(), "r1").unwrap();
+    let mut step = pin.authorize(call(rpc, body.to_vec()).as_call());
+    let mut asked = Vec::new();
+    while let Ok(Step::Pending(pending)) = step {
+        let name = row_demand(&pending).target().clone();
+        let row = if missing.contains(&name.as_str()) {
+            Presence::Absent
+        } else {
+            member()
+        };
+        let row = observation(&name, "r1", row);
+        asked.push(name.as_str().to_owned());
+        step = pending.resume(Evidence::Row(row));
+    }
+    (asked, step.err().expect("the call is refused").code())
+}
+
+/// §4.3: once the caller is authorized, a missing resource is what an atomic
+/// batch reports, even if something else is wrong with the request.
+#[test]
+fn a_missing_resource_comes_before_whatever_else_is_wrong() {
+    let all = ["update", "setOwner"];
+    let server = server_with(parented_catalog(), holding(Name::root(), &all));
+    let good = |name| update_body(name, &[], None, false);
+    let nameless = || message_field(1, &bytes_field(3, b"bob"));
+    let malformed = |name| update_body(name, &[], Some(&["owner..x"]), false);
+    for (about, parent, items, asked) in [
+        ("empty", TEAM, vec![], &[TEAM][..]),
+        (
+            "twice",
+            TEAM,
+            vec![good(CHILD), good(CHILD)],
+            &[CHILD, TEAM],
+        ),
+        (
+            "nameless",
+            TEAM,
+            vec![good(CHILD), nameless()],
+            &[CHILD, TEAM],
+        ),
+        (
+            "elsewhere",
+            TEAM,
+            vec![good(CHILD), good(OTHER)],
+            &[CHILD, OTHER, TEAM],
+        ),
+        (
+            "a malformed mask",
+            TEAM,
+            vec![malformed(CHILD), good(SECOND)],
+            &[CHILD, SECOND, TEAM],
+        ),
+        // Nothing says that there is a company at all, as it is no resource of
+        // this API (§3.4).
+        (
+            "a malformed parent",
+            "companies/A",
+            vec![good(CHILD)],
+            &[CHILD],
+        ),
+    ] {
+        let body = parented(parent, &items);
+        let (found, code) = lacking(&server, PARENTED, &body, &[]);
+        assert_eq!(found, asked, "{about}");
+        assert_eq!(code, Code::InvalidArgument, "{about}");
+        for name in asked {
+            let (found, code) = lacking(&server, PARENTED, &body, &[name]);
+            assert_eq!(found, asked, "{about} {name}");
+            assert_eq!(code, Code::NotFound, "{about} {name}");
+        }
+    }
+    // If nothing else is wrong, the handler finds out.
+    let pin = server.pin(&caller(), "r1").unwrap();
+    let body = parented(TEAM, &[good(CHILD), good(SECOND)]);
+    let step = pin.authorize(call(PARENTED, body).as_call());
+    assert!(matches!(step, Ok(Step::Ready(_))));
+}
+
+/// Whether a parent exists is only for a caller who holds the keys of the batch
+/// throughout it. Another one is told what is wrong with the request, and that
+/// says nothing about the parent.
+#[test]
+fn a_batch_does_not_show_that_its_parent_is_missing() {
+    let mut policy = holding(nm(CHILD), &["update"]);
+    policy.assign_subject("alice", permit(nm(OTHER), operations(&["update"])));
+    let server = server_with(parented_catalog(), policy);
+    let body = parented(
+        TEAM,
+        &[
+            update_body(CHILD, &[], None, false),
+            update_body(OTHER, &[], None, false),
+        ],
+    );
+    let (asked, code) = lacking(&server, PARENTED, &body, &[TEAM]);
+    assert_eq!(asked, [CHILD, OTHER]);
+    assert_eq!(code, Code::InvalidArgument);
+}
+
+/// What an item creates need not exist.
+#[test]
+fn an_invalid_batch_does_not_ask_for_what_it_creates() {
+    let server = server_with(
+        suite_catalog(),
+        holding(Name::root(), &["update", "create"]),
+    );
+    let item = |name, creates| update_body(name, &[], None, creates);
+    for (items, hoisted, asked) in [
+        ([item(CHILD, true), item(CHILD, false)], false, &[CHILD][..]),
+        ([item(CHILD, true), item(CHILD, true)], false, &[]),
+        ([item(CHILD, false), item(CHILD, false)], true, &[]),
+    ] {
+        let body = batch_update_body(&items, None, hoisted);
+        let (found, code) = lacking(&server, SUITE_BATCH_UPDATE, &body, &[]);
+        assert_eq!(found, asked);
+        assert_eq!(code, Code::InvalidArgument);
+    }
+}
+
+/// Whether the parent of what a batch creates is there is for the handler to
+/// find out, as for a Create, also if the batch needs another permission on it.
+#[test]
+fn an_invalid_batch_does_not_ask_for_the_parent_of_what_it_creates() {
+    let widget = field_def("widget", 2, 11, &[str_field(6, ".etag.v1.Widget")]);
+    let one = [parent_request_field(), widget];
+    let item = str_field(6, ".etag.v1.CreateWidgetRequest");
+    let items = repeated_field_def("requests", 2, 11, &[item]);
+    let catalog = api(
+        "BatchCreateWidgets",
+        requirements(&[
+            requirement(2, "create", Some("requests[].parent"), None, &[]),
+            requirement(6, "fill", Some("parent"), None, &[]),
+        ]),
+        ".google.longrunning.Operation",
+        false,
+        &[
+            message_def("CreateWidgetRequest", &one, &[]),
+            message_def(
+                "BatchCreateWidgetsRequest",
+                &[parent_request_field(), items],
+                &[],
+            ),
+        ],
+    );
+    let server = server_with(catalog, holding(Name::root(), &["create", "fill"]));
+    let rpc = "etag.v1.WidgetService/BatchCreateWidgets";
+    let elsewhere = bytes_field(1, b"companies/A/teams/C");
+    let body = parented(TEAM, &[elsewhere]);
+    let (asked, code) = lacking(&server, rpc, &body, &[]);
+    assert_eq!((asked, code), (Vec::new(), Code::InvalidArgument));
 }
 
 #[test]
@@ -596,6 +749,89 @@ fn a_streaming_search_still_owes_its_item_filter() {
     );
 }
 
+/// A stream can collide with a name like any other method (§4.3). The name is
+/// decided before it opens, and opening it is all that is released.
+#[test]
+fn a_stream_that_creates_is_held_until_its_name_is_free() {
+    let names = [CHILD, SECOND];
+    let run = |rpc: &str, field: &str, operations: &[(u64, &str)], taken: Option<&str>| {
+        let (number, extra) = (1, rec(8, &resource_reference(TYPE)));
+        let is_batch = field.ends_with("[]");
+        let message = match field.trim_end_matches("[]") {
+            name if is_batch => repeated_field_def(name, number, 9, &[extra]),
+            name => field_def(name, number, 9, &[extra]),
+        };
+        let needs: Vec<_> = operations
+            .iter()
+            .map(|(class, name)| requirement(*class, name, Some(field), None, &[]))
+            .collect();
+        let catalog = api(
+            rpc,
+            requirements(&needs),
+            ".etag.v1.Widget",
+            true,
+            &[message_def(&format!("{rpc}Request"), &[message], &[])],
+        );
+        let held: Vec<_> = operations.iter().map(|(_, name)| *name).collect();
+        let server = server_with(catalog, holding(Name::root(), &held));
+        let count = if is_batch { 2 } else { 1 };
+        let body: Vec<_> = names[..count]
+            .iter()
+            .map(|name| bytes_field(number as u32, name.as_bytes()))
+            .collect();
+        let rpc = format!("etag.v1.WidgetService/{rpc}");
+        let pin = server.pin(&caller(), "r1")?;
+        let mut step = pin.authorize(call(&rpc, concat(&body)).as_call())?;
+        let mut asked = Vec::new();
+        loop {
+            let pending = match step {
+                Step::Ready(ready) => {
+                    let is_stream = |effect: &Effect| matches!(effect, Effect::OpenStream);
+                    assert!(ready.effects().iter().all(is_stream));
+                    assert_eq!(ready.effects().len(), count);
+                    return Ok(asked);
+                }
+                Step::Pending(pending) => pending,
+            };
+            let Obligation::Destination { parent, id, .. } = pending.obligation() else {
+                panic!("nothing else is asked");
+            };
+            let name = format!("{parent}/widgets/{id}");
+            let row = if taken == Some(&name) {
+                Presence::Member(Facts::unknown())
+            } else {
+                Presence::Absent
+            };
+            let observation = authz::server::Observation {
+                name: nm(&name),
+                revision: "r1".into(),
+                row,
+            };
+            asked.push(name);
+            step = pending.resume(Evidence::Destination(observation))?;
+        }
+    };
+    let create: &[_] = &[(2, "import")];
+    for (rpc, field, count) in [("ImportWidget", "name", 1), ("ImportWidgets", "names[]", 2)] {
+        let asked =
+            run(rpc, field, create, None).unwrap_or_else(|e: Status| panic!("{:?}", e.code()));
+        assert_eq!(asked, names[..count]);
+        let refusal = run(rpc, field, create, Some(names[count - 1]))
+            .err()
+            .unwrap();
+        assert_eq!(
+            refusal.code(),
+            Code::PermissionDenied,
+            "nothing shows the name"
+        );
+    }
+    // What replaces a name may find it taken.
+    let replace: &[_] = &[(4, "delete"), (2, "import")];
+    for (rpc, field) in [("ResetWidget", "name"), ("ResetWidgets", "names[]")] {
+        assert!(run(rpc, field, replace, None).is_ok_and(|asked| asked.is_empty()));
+    }
+}
+
 #[test]
 fn a_partial_batch_reports_each_item_at_its_index() {
     let catalog = || {
@@ -1065,6 +1301,9 @@ fn a_top_level_write_in_a_partial_batch_belongs_to_the_whole_request() {
     let status = refusal(&server, rpc, body(b"mallory")).expect("setOwner is not granted");
     assert_eq!(status.code(), Code::PermissionDenied);
     assert!(status.permission() == text("widgets.setOwner"));
+    // What the whole request writes has to exist, whatever becomes of its items.
+    let (asked, code) = lacking(&server, rpc, &body(b""), &[CHILD]);
+    assert_eq!((&asked[..], code), (&[text(CHILD)][..], Code::NotFound));
 
     // The same holds of a mask no one can read: it is the request's defect.
     let bob = authz::server::Caller::new(authz::server::CallerIdentity {
@@ -1073,10 +1312,8 @@ fn a_top_level_write_in_a_partial_batch_belongs_to_the_whole_request() {
     })
     .unwrap();
     let allowed = |body| {
-        server
-            .pin(&bob, "r1")
-            .and_then(|pin| pin.authorize(call(rpc, body).as_call()))
-            .err()
+        let pin = server.pin(&bob, "r1").unwrap();
+        with_rows(pin.authorize(call(rpc, body).as_call()), &[]).err()
     };
     assert!(allowed(body(b"mallory")).is_none());
     let unreadable = concat(&[body(b""), message_field(4, &field_mask(&["owner..x"]))]);

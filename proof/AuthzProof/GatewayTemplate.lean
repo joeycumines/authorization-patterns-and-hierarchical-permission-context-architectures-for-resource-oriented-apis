@@ -76,9 +76,7 @@ theorem PartText.flat {raw p} (h : PartText raw p) : Flat raw ∧ slash ∉ raw 
         · rw [m]; simp
         · exact List.mem_cons.mpr (.inr (ih m))
     have m := stays d m
-    rcases s.plain with h | h
-    · exact (h.2.2.2.2 _ m).2.1 rfl
-    · rw [h] at m; revert m; decide
+    exact (s.plain.2.2.2 _ m).1 rfl
 
 private theorem joined_flat {c : Std.U8} (sep : Std.U8) (ne : c ≠ sep) {raw : List Std.U8} (h : ∀ part ∈ raw.splitOn sep, c ∉ part) : c ∉ raw := by
   have joined : [sep].intercalate (raw.splitOn sep) = raw := List.intercalate_splitOn _

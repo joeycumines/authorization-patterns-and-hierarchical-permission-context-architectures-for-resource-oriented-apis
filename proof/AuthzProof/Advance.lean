@@ -55,7 +55,7 @@ theorem advance {p : Pending} (aligned : Aligned p) :
       | Ok step => cases step <;> simp [Advances, cursorSpec, preSpec, live, Nat.not_le.mpr live]
     · have stop : ¬ i < Vec.len p.tasks := by change ¬ i.val < (Vec.len p.tasks).val; simpa only [Vec.len_val] using live
       have endAt : p.tasks.val.length ≤ i.val := Nat.le_of_not_gt live
-      obtain ⟨out, _, slotsCall, rfl, slotsSpec⟩ := release_slots aligned (ValidateOnly p)
+      obtain ⟨out, _, slotsCall, rfl, slotsSpec⟩ := release_slots aligned (NoEffects p)
       let ready : Ready := ⟨out.1, out.2, p.alerts, p.plan, p.selected⟩
       have releaseSpec (other : Ready) : Releases p other ↔ other = ready := by
         have good : Releases p ready := ⟨rfl, rfl, rfl, (slotsSpec out).mpr rfl⟩
@@ -66,10 +66,10 @@ theorem advance {p : Pending} (aligned : Aligned p) :
         cases reply with
         | Err s => simp [Advances, cursorSpec, preSpec]
         | Ok step => cases step <;> simp [Advances, cursorSpec, preSpec, live, endAt, releaseSpec]
-      simp only [stop, ite_false]
-      cases plan : p.plan <;>
-        simp only [ValidateOnly, plan] at slotsCall <;>
-        simp only [slotsCall, bind_ok] <;>
+      simp only [stop, ite_false, verdict_is_absent, bind_ok]
+      cases gone : p.verdict.absent <;> cases plan : p.plan <;>
+        simp only [NoEffects, ValidateOnly, gone, plan, Bool.true_or, Bool.false_or] at slotsCall <;>
+        simp only [Bool.false_eq_true, ite_true, ite_false, slotsCall, bind_ok] <;>
         simpa only [ready, plan] using doneCase
 
 theorem Advances.pending {p next : Pending} (aligned : Aligned p)

@@ -77,7 +77,7 @@ var (
 	errNoMethod = errors.New("no such method")
 	errTwice    = errors.New("the path and the body bind the same field (google/api/http.proto)")
 	errLeaf     = errors.New("a variable that is a whole message (google/api/http.proto)")
-	errSegment  = errors.New("a segment that no name can have (§3.4)")
+	errSegment  = errors.New("a segment that two readers could take for another (§3.4)")
 	errNested   = errors.New("a variable within a variable (google/api/http.proto)")
 	errQuery    = errors.New("a parameter that is not a path of fields (google/api/http.proto)")
 	errBody     = errors.New("the body is not a JSON value")
@@ -141,12 +141,12 @@ func (s *schema) newRoute(rpc, verb, template string, body value) (*route, error
 	return made, err
 }
 
-// named reports a path whose segments, each decoded once, can be those of a
-// name (§3.4). A lone `-` is a wildcard (AIP-159).
+// named reports a path that everybody splits into the same segments, each
+// decoded once (§3.4). Whether a name can have them is for the method to say.
 func named(path string) bool {
 	for part := range strings.SplitSeq(strings.TrimPrefix(path, "/"), "/") {
 		part, err := url.PathUnescape(part)
-		if err != nil || !utf8.ValidString(part) || part == "" || part == "." || part == ".." || strings.ContainsAny(part, `%/\`) {
+		if err != nil || !utf8.ValidString(part) || part == "" || part == "." || part == ".." || strings.ContainsAny(part, `/\`) {
 			return false
 		}
 	}

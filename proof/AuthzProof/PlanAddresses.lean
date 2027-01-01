@@ -348,21 +348,22 @@ theorem reserve_items {its} (m d) (h : Items G its) : Post (request.reserve_item
   exact Post.bind (ensure_item h i) fun ⟨_, _⟩ h => Post.ret h
 
 omit src in
-theorem choose_ids {its} (m d) (h : Items G its) : Post (request.choose_ids m d its) (Items G) := by
-  unfold request.choose_ids
+theorem complete_items {its} (m d) (h : Items G its) : Post (request.complete_items m d its) (Items G) := by
+  unfold request.complete_items
   refine Post.ite (fun _ => Post.ret h) fun _ => ?_
-  unfold request.choose_ids_loop
+  unfold request.complete_items_loop
   refine Post.loop (I := fun s => Items G s.1) ?_ h
   rintro ⟨its, i⟩ h
   dsimp -zeta -zetaHave only at h ⊢
-  unfold request.choose_ids_loop.body
+  unfold request.complete_items_loop.body
   refine Post.ite (fun _ => ?_) fun _ => Post.ret h
   joined jp (Items G)
   · exact fun _ h => Post.past fun _ => Post.ret h
   intro next; clear_value jp
   split
   · exact Post.go next h
-  · exact Post.past fun _ => Post.bind (edit_item h i) fun ⟨it, back⟩ ⟨a, b⟩ => Post.go next (b _ a)
+  · refine Post.past fun id => Post.bind (edit_item h i) fun ⟨it, back⟩ ⟨a, b⟩ => Post.past fun _ => ?_
+    exact Post.bind (edit_item (b {it with chosen_id := id} a) i) fun ⟨it, back⟩ ⟨a, b⟩ => Post.go next (b _ a)
 
 omit src in
 theorem finish_items {its} (s s1 d me v o o1 o2 b o3 m bad p q i) (h : Items G its) :
@@ -434,7 +435,7 @@ theorem bind_message (d m) : Post (request.bind_message_with_aliases d m aliases
     exact fun it m => g it (List.dropLast_subset _ (by simpa using m))
   refine fun ⟨its, _⟩ g => ?_
   dsimp -zeta -zetaHave only at g ⊢
-  refine Post.past fun _ => Post.past fun _ => Post.bind (choose_ids _ _ g) fun _ g => Post.bind (finish_items _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ g) fun ⟨its, _⟩ g => ?_
+  refine Post.past fun _ => Post.past fun _ => Post.bind (complete_items _ _ g) fun _ g => Post.bind (finish_items _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ g) fun ⟨its, _⟩ g => ?_
   exact Post.past fun _ => Post.past fun _ => Post.past fun _ => Post.past fun _ => Post.past fun _ => Post.past fun _ => Post.ret ⟨f, g⟩
 
 /-- **Every check a call binds to has an address the resolver gave.** -/

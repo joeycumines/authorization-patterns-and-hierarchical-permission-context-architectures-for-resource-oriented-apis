@@ -1,10 +1,17 @@
+use crate::batch::api;
 use crate::corpus::GATEWAY_INVALID_SEGMENTS;
+use crate::support::desc::*;
 use crate::support::*;
+use authz::Name;
+use authz::context::Projection;
 use authz::descriptor::Catalog;
+use authz::policy::{ErrorPolicy, Policy};
 use authz::request::{
     Gateway, GatewayError,
     HttpMethod::{Get, Patch, Post},
 };
+use authz::server::{Code, Handlers, Obligation, Server, Step};
+use authz::store::Store;
 
 const GET_TEMPLATE: &str = "/v1/{name=companies/*/teams/*/widgets/*}";
 const TARGET: &str = "/v1/companies/A/teams/B/widgets/w1";
@@ -131,16 +138,20 @@ fn an_issued_etag_is_one_header_value() {
 
 #[test]
 fn path_segments_are_decoded_once_then_validated() {
-    // AIP-127: decode the captured segment once, then apply the §3.4 segment
-    // rule. `é` is valid once decoded; encoded or double-encoded separators
-    // and dot segments remain invalid.
+    // AIP-127: the captured segment is decoded once. `é` is valid once decoded;
+    // encoded separators and dot segments are not.
     let accepted = [
         ("%C3%A9", "é"),
         ("é", "é"),
         ("a%2Eb", "a.b"),
         ("x%40y%20z", "x@y z"),
         ("a%3Fb", "a?b"),
+        ("%2Ea", ".a"),
+        ("a%2E", "a."),
         ("%F0%9F%98%80", "😀"),
+        ("100%25", "100%"),
+        ("%252F", "%2F"),
+        ("%252e%252e", "%2e%2e"),
     ];
 
     let catalog = widgets_catalog();
@@ -173,9 +184,63 @@ fn path_segments_are_decoded_once_then_validated() {
     for path in [
         "/v1/companies/A%2Fteams/B/widgets/w1",
         "/v1/companies/A/teams/B%2Fwidgets%2Fw1",
-        "/v1/companies/A/teams/B%252Fwidgets/w1",
     ] {
         assert!(route.normalize(Get, path, &[], &[]).is_err(), "{path}");
+    }
+}
+
+/// §3.4: no name that a requirement is on holds a percent sign. So the call is
+/// refused like any other on a malformed name, which says what was denied. A
+/// policy of the service's own gets the name as it was sent.
+#[test]
+fn whether_a_name_may_hold_a_percent_sign_is_for_the_method_to_say() {
+    let catalog = |authz| {
+        let messages = [message_def(
+            "InspectWidgetRequest",
+            &[name_request_field()],
+            &[],
+        )];
+        api("InspectWidget", authz, ".etag.v1.Widget", false, &messages)
+    };
+    let declared = requirements(&[requirement(1, "inspect", Some("name"), None, &[])]);
+    let policies = || Handlers {
+        policies: vec!["inspect".into()],
+        ..Handlers::none()
+    };
+    let rpc = "etag.v1.WidgetService/InspectWidget";
+    for (authz, handlers, is_declared) in [
+        (declared, Handlers::none(), true),
+        (handler_policy("inspect"), policies(), false),
+    ] {
+        let mut policy = Policy::new();
+        policy.assign_subject("alice", permit(Name::root(), vec![read_selector()]));
+        let store = Store::new(catalog(authz), policy, Projection::Direct).unwrap();
+        let server = Server::register(store, handlers, ErrorPolicy::FailClosed).unwrap();
+        let gateway = Gateway::new(server.store().catalog(), rpc, Get, GET_TEMPLATE, None).unwrap();
+        for (encoded, name) in [
+            ("w1", CHILD.to_owned()),
+            ("w%251", CHILD.replace("w1", "w%1")),
+            ("%252F", CHILD.replace("w1", "%2F")),
+        ] {
+            let request = gateway
+                .normalize(Get, &TARGET.replace("w1", encoded), &[], &[])
+                .unwrap();
+            let pin = server.pin(&caller(), "r1").unwrap();
+            let step = pin.authorize(request.call.as_call());
+            if !is_declared {
+                let Ok(Step::Pending(pending)) = step else {
+                    panic!("the policy has not been asked");
+                };
+                assert!(matches!(pending.obligation(), Obligation::HandlerPolicy(_)));
+            } else if encoded == "w1" {
+                assert!(step.is_ok());
+            } else {
+                let denial = step.err().expect("the name is malformed");
+                assert_eq!(denial.code(), Code::PermissionDenied);
+                assert_eq!(denial.permission(), "widgets.inspect");
+                assert_eq!(denial.resource(), name);
+            }
+        }
     }
 }
 

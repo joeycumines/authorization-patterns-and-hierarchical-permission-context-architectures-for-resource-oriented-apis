@@ -204,7 +204,7 @@ theorem Enqueued.of_judged (queue : Queue a slots cost p.tasks) (h : Judged p q)
 theorem Enqueued.refl (queue : Queue a slots cost p.tasks) : Enqueued a slots cost p p := .of_judged queue (.refl p)
 
 theorem Enqueued.placed {item} (h : Enqueued a n w p q) (at_ : Placed p item) : Placed q item :=
-  h.2.1.placed ⟨at_.verdict, at_.status⟩
+  h.2.1.placed ⟨at_.verdict, at_.status, at_.effect⟩
 
 /-- No task finishes while others are added. -/
 theorem Enqueued.opened (h : Enqueued a n w p q) (opened : Opened p) : Opened q := by
@@ -335,16 +335,6 @@ def ScheduleOne (cs : Checks) (place : Option name.Name) (p : Pending) (out : Up
         (fun out => ∃ u, Pursues s a m c item i cs view q u ∧
           ∃ r, Pick (u.1 = true) (· = u.2) (Loses u.2 item addressed) r ∧ out = (.Ok (),r)) out
 end
-
-/-- A row that the call or the item names is missing. A name that leads somewhere the caller may not see is not. -/
-def NamesNothing (target : Option request.Address) (cs : List request.Check) : Prop :=
-  (∃ ranges, target = some (.Missing ranges)) ∨ HasMissing cs
-
-theorem is_missing (target : Option request.Address) : Tests (server.flow.is_missing target) (∃ ranges, target = some (.Missing ranges)) := by
-  unfold server.flow.is_missing
-  cases target with
-  | none => exact ⟨false, rfl, by simp⟩
-  | some a => cases a <;> first | exact ⟨true, rfl, by simp⟩ | exact ⟨false, rfl, by simp⟩
 
 def Scheduled (s : server.Server) (a : server.Authority) (m : descriptor.Method) (target : Option request.Address)
     (hidden : Bool) (cs : Checks) (item : Option Std.Usize) (p : Pending) (out : Update Pending) : Prop :=
@@ -688,20 +678,14 @@ theorem schedule_checks (s : server.Server) (a : server.Authority) (m : descript
   extract_lets -underBinder +onlyGivenNames jp
   refine via (y := _ >>= jp) (by cases hidden <;> rfl) (bind_fact choose (fun place _ => ?_))
   dsimp only [jp]
-  obtain ⟨b, run, missing⟩ := is_missing target
-  obtain ⟨b', run', row⟩ := has_missing cs
+  obtain ⟨b, run, missing⟩ := names_nothing target cs
   suffices rest : ∀ q, Judged p q → Gives Eq (Pending.schedule_checks_loop q s a m cs item place ⟨0, by decide⟩)
       (Walk (fun i c => ScheduleOne s a m c item i cs place) 0 cs.val q) by
-    simp only [run, run', bind_ok, mark_absent at_]
+    simp only [run, bind_ok, mark_absent at_]
     have marked := rest _ (decided_judged p (VerdictOf p item).missed item)
     cases b with
-    | true => exact marked.same fun out => by simp [pick_true (show NamesNothing target cs.val from .inl (missing.mp rfl)), MissNow]
-    | false =>
-      cases b' with
-      | true => exact marked.same fun out => by simp [pick_true (show NamesNothing target cs.val from .inr (row.mp rfl)), MissNow]
-      | false =>
-        have no : ¬ NamesNothing target cs.val := fun h => h.elim (fun h => Bool.noConfusion (missing.mpr h)) fun h => Bool.noConfusion (row.mpr h)
-        exact (rest p (.refl p)).same fun out => by simp [pick_false no]
+    | true => exact marked.same fun out => by simp [pick_true (missing.mp rfl), MissNow]
+    | false => exact (rest p (.refl p)).same fun out => by simp [pick_false fun h => Bool.noConfusion (missing.mpr h)]
   intro q first
   have held := Enqueued.of_judged queue first
   have queue := held.1

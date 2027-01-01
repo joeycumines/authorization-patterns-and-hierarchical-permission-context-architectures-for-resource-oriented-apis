@@ -51,9 +51,10 @@ theorem schedules {target hidden cs item p e q} (h : Scheduled s a m target hidd
       all_goals cases h
     · cases h
 
-/-- The catalog has the type that a creating method creates. -/
+/-- The catalog has the type that a creating method creates, and the method is no stream. -/
 def Typed (cat : descriptor.Catalog) (m : descriptor.Method) : Prop :=
-  ∀ addr, m.address = some addr → addr.operation = .Create ∨ addr.operation = .BatchCreate → ∃ r ∈ cat.resources.val, r.resource_type = addr.resource_type
+  ∀ addr, m.address = some addr → addr.operation = .Create ∨ addr.operation = .BatchCreate →
+    m.server_streaming = false ∧ ∃ r ∈ cat.resources.val, r.resource_type = addr.resource_type
 
 private theorem collision_ok {p cat ty parent id item diag how e q} (h : Collision p cat ty parent id item diag how (.Err e, q))
     (some_ : ∃ ps, Resources ty cat.resources.val (some ps)) : False := by
@@ -66,6 +67,32 @@ private theorem collision_ok {p cat ty parent id item diag how e q} (h : Collisi
   obtain ⟨_, _, _, _, h⟩ := h
   cases h
 
+/-- What a call creates has a place. A stream may be about anything, but then no shape says where it creates. -/
+private theorem destination_ok {p cat target cs id item e q} (typed : Typed cat m) (place : m.server_streaming = true ∨ ∃ n, target = .Concrete n)
+    (h : Destination p cat m target cs id item (.Err e, q)) : False := by
+  unfold Destination at h
+  cases addr : m.address <;> rw [addr] at h <;> dsimp only at h
+  · rcases h with ⟨c, first, n, _, src, _, h⟩ | ⟨_, h⟩
+    · obtain ⟨_, _, _, _, ps, there, _⟩ := first.1
+      rcases h with ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩
+      · rcases h with ⟨_, _, _, h⟩ | ⟨_, ⟨_, h⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h⟩⟩
+        · cases h
+        · cases h
+        · exact collision_ok h ⟨ps, there⟩
+      · exact collision_ok h ⟨ps, there⟩
+    · cases h
+  · rcases h with ⟨creates, h⟩ | ⟨_, h⟩
+    case inr => cases h
+    obtain ⟨unary, r, mr, eq⟩ := typed _ addr creates
+    obtain ⟨n, rfl⟩ := place.resolve_left (by rw [unary]; nofun)
+    obtain ⟨_, _, h⟩ := h
+    refine collision_ok h ?_
+    cases found : cat.resources.val.find? (fun x => decide (x.resource_type = r.resource_type)) with
+    | none => exact ((List.find?_eq_none.mp found) r mr (by simp)).elim
+    | some x =>
+      obtain ⟨hit, before, after, split, earlier⟩ := List.find?_eq_some_iff_append.mp found
+      exact ⟨x.patterns, some x, ⟨(of_decide_eq_true hit).trans eq, before, after, split, fun y my => by simpa [eq] using earlier y my⟩, rfl⟩
+
 /-- A call on one resource has a target, unless the catalog lacks the type that its method lists. -/
 theorem aimed {p cat e q} (typed : Typed cat m) (h : Singular p cat m plan (.Err e, q)) : e = Handler.unavailable p.domain := by
   obtain ⟨_, _, lead, _, diag, _, h⟩ := h
@@ -76,40 +103,20 @@ theorem aimed {p cat e q} (typed : Typed cat m) (h : Singular p cat m plan (.Err
     cases key with
     | none => cases h; rfl
     | some => obtain ⟨_, _, h⟩ := h; cases h
-  rcases h with ⟨_, h⟩ | ⟨_, h⟩
-  · cases h
+  rcases h with ⟨streams, h⟩ | ⟨_, h⟩
+  · exact (destination_ok typed (.inl streams) h).elim
   generalize plan.target.getD lead.address = target at h
   cases target <;> dsimp only at h
   case Wildcard => rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
   case Concrete n =>
     rcases h with ⟨_, h⟩ | ⟨_, state, _, h⟩
     · cases h
-    unfold Destination at h
-    cases addr : m.address <;> rw [addr] at h <;> dsimp only at h
-    · rcases h with ⟨c, first, n, _, src, _, h⟩ | ⟨_, h⟩
-      · obtain ⟨_, _, _, _, ps, there, _⟩ := first.1
-        rcases h with ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩
-        · rcases h with ⟨_, ⟨_, h⟩ | ⟨_, h⟩⟩ | ⟨_, ⟨_, h⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h⟩⟩
-          · cases h
-          · cases h
-          · cases h
-          · exact (collision_ok h ⟨ps, there⟩).elim
-        · exact (collision_ok h ⟨ps, there⟩).elim
-      · cases h
-    · rcases h with ⟨creates, _, _, h⟩ | ⟨_, h⟩
-      · obtain ⟨r, mr, eq⟩ := typed _ addr creates
-        refine (collision_ok h ?_).elim
-        cases found : cat.resources.val.find? (fun x => decide (x.resource_type = r.resource_type)) with
-        | none => exact ((List.find?_eq_none.mp found) r mr (by simp)).elim
-        | some x =>
-          obtain ⟨hit, before, after, split, earlier⟩ := List.find?_eq_some_iff_append.mp found
-          exact ⟨x.patterns, some x, ⟨(of_decide_eq_true hit).trans eq, before, after, split, fun y my => by simpa [eq] using earlier y my⟩, rfl⟩
-      · cases h
+    exact (destination_ok typed (.inr ⟨n, rfl⟩) h).elim
   all_goals cases h
 
 /-- **How a call with something to withhold ends.** The screening refuses it. Or it ends in the denial of the requirement that withholds, by the host's own
     fault, or with every permission granted. -/
-theorem shielded_call {reply k c ps} (typed : Typed s.store.catalog m) (marked : MarkedPlan plan) (prep : Prepare s a m plan reply) (shielded : Shielded s a m plan k c)
+theorem shielded_call {reply k c ps} (typed : Typed s.store.catalog m) (marked : MarkedPlan m plan) (prep : Prepare s a m plan reply) (shielded : Shielded s a m plan k c)
     (away : Absent c = .Missing ps) (pinned : a.revision.bytes.val ≠ []) :
     (∃ e, Screening s m plan.operation a (Domain s) false (some e) ∧ reply = .Err e) ∨
     Screening s m plan.operation a (Domain s) false none ∧ ∃ d, Denial.ForCheck (Domain s) c d ∧ ∀ {E out}, Consume Resumes E reply out [] → Over out →
@@ -273,7 +280,7 @@ theorem shielded_alike {k c} (h : Shielded s a m p k c) : ∃ c', PlanPairs.Alik
   exact ⟨mt (veil_concealed r').mp open_, mt (veil_derived r').mp own⟩
 
 /-- **Two plans that differ only in where hidden names lead end in the same words**, unless the evidence grants every permission of the one that hides. -/
-theorem plans_alike {reply reply' k c ps} (typed : Typed s.store.catalog m) (marked : MarkedPlan p) (marked' : MarkedPlan q)
+theorem plans_alike {reply reply' k c ps} (typed : Typed s.store.catalog m) (marked : MarkedPlan m p) (marked' : MarkedPlan m q)
     (prep : Prepare s a m p reply) (prep' : Prepare s a m q reply') (shielded : Shielded s a m p k c) (away : c.address = .Missing ps) (pinned : a.revision.bytes.val ≠ [])
     {E out E' out'} (consumed : Consume Resumes E reply out []) (consumed' : Consume Resumes E' reply' out' []) (over : Over out) (over' : Over out') :
     Faulty out ∨ Faulty out' ∨ Alike out out' ∨ ∀ x ∈ q.operation.val, Granted s a m E' x := by
@@ -346,7 +353,7 @@ structure WellNamed (aliases : Mappings) : Prop where
 open Authorization (Bound) in
 /-- The law for any answer the specification allows. -/
 theorem hidden_answer {call unknown hidden reply reply'} (known : AdviceOffer.Described s.store.catalog) (typed : ∀ m ∈ s.store.catalog.methods.val, Typed s.store.catalog m)
-    (marks : ∀ m ∈ s.store.catalog.methods.val, ∀ aliases plan, Bound s.store.catalog m call aliases (some plan) → MarkedPlan plan)
+    (marks : ∀ m ∈ s.store.catalog.methods.val, ∀ aliases plan, Bound s.store.catalog m call aliases (some plan) → MarkedPlan m plan)
     (mine : WellNamed unknown) (theirs : WellNamed hidden) (same : Unseen s.store.catalog call unknown hidden)
     (answer : Answer Bound call unknown ⟨s, a⟩ reply) (answer' : Answer Bound call hidden ⟨s, a⟩ reply')
     (look : Scan.Lookup (fun m => m.rpc = call.rpc) s.store.catalog.methods.val (some m)) (declared : m.disposition = .Requirements) (pinned : a.revision.bytes.val ≠ [])
@@ -479,7 +486,7 @@ theorem hidden_call {i : Installation} {caller : server.Caller} (inputs : Inputs
   obtain ⟨described, pinned⟩ := pinned_by inputs input run
   obtain ⟨_, _, consumed⟩ := consumed_used consumed
   obtain ⟨used', split, consumed'⟩ := consumed_used consumed'
-  refine (hidden_answer described (fun m mm => (SchemaRules.catalog_creates known m mm).2) (fun _ mm _ _ => bound_marked known mm) ⟨input.targets, names⟩ ⟨input'.targets, names'⟩
+  refine (hidden_answer described (fun m mm a at_ creates => have ⟨shape, typed⟩ := SchemaRules.catalog_creates known m mm; ⟨(shape a at_ creates).1, typed a at_ creates⟩) (fun _ mm _ _ => bound_marked known mm) ⟨input.targets, names⟩ ⟨input'.targets, names'⟩
     same answer answer' look declared pinned shielded consumed consumed' over over').imp id (·.imp id (·.imp id ?_))
   rintro ⟨plan, binds, all⟩
   exact ⟨plan, binds, fun x mx => (all x mx).more fun e me => by rw [split]; exact List.mem_append_left _ me⟩

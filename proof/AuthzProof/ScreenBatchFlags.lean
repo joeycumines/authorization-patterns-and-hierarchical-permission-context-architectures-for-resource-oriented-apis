@@ -53,6 +53,18 @@ theorem has_missing (cs : Slice request.Check) :
   intro c rest
   cases missing : c.missing <;> simp [server.has_missing_loop.body, missing]
 
+/-- A row that the call or the item names is missing. A name that leads somewhere the caller may not see is not. -/
+def NamesNothing (target : Option request.Address) (cs : List request.Check) : Prop :=
+  (∃ ranges, target = some (.Missing ranges)) ∨ HasMissing cs
+
+theorem names_nothing (target : Option request.Address) (cs : Slice request.Check) :
+    Tests (server.flow.names_nothing target cs) (NamesNothing target cs.val) := by
+  obtain ⟨b, run, means⟩ := has_missing cs
+  unfold server.flow.names_nothing NamesNothing
+  cases target with
+  | none => exact ⟨b, run, by simp [means]⟩
+  | some a => cases a <;> first | exact ⟨true, rfl, by simp⟩ | exact ⟨b, run, by simp [means]⟩
+
 def CheckUnbound (c : request.Check) : Prop := c.address = .Unbound
 
 def ItemUnbound (item : request.Item) : Prop :=
@@ -78,5 +90,5 @@ theorem item_unbound (item : request.Item) :
 #print axioms is_batch
 #print axioms is_partial
 #print axioms is_malformed
-#print axioms has_missing
+#print axioms names_nothing
 end AuthzProof.Enforcement

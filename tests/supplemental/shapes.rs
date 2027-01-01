@@ -161,11 +161,17 @@ fn shapes() -> Vec<Shape> {
             RESPONSE,
             vec![widgets()],
         ),
-        batch("BatchDeleteWidgets", names(), None, EMPTY, vec![]),
+        Shape {
+            rpc: "BatchDeleteWidgets",
+            request: vec![parent().optional(), names(), allow_missing()],
+            item: None,
+            output: EMPTY,
+            response: vec![],
+        },
         batch(
             "BatchDeleteWidgets",
             requests(delete),
-            Some(("DeleteWidgetRequest", vec![name()])),
+            Some(("DeleteWidgetRequest", vec![name(), allow_missing()])),
             EMPTY,
             vec![],
         ),
@@ -284,7 +290,9 @@ fn a_standard_method_has_the_shape_of_its_aip() {
             for (what, parts, whole) in broken(parts) {
                 // A batch can declare a mask or `allow_missing` for all of its
                 // items only if each of them has the field too.
-                let hoisted = ["no update_mask", "no allow_missing"].contains(&what.as_str());
+                let mut shared = shape.request.iter().map(|part| part.name);
+                let hoisted =
+                    what != "no parent" && shared.any(|name| what == format!("no {name}"));
                 let changed = Shape {
                     item: Some((name, parts)),
                     ..shape.clone()

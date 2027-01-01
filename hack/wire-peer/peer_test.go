@@ -183,6 +183,7 @@ func TestRoutes(t *testing.T) {
 		{"which nobody takes", sent("/v1/teams/A"), normal(`teams/A`), false},
 		{"a path of this route", sent("/v1/companies/A"), `(Err NoRoute)`, false},
 		{"an encoded separator", sent("/v1/companies/a%2Fb"), `(Err NoRoute)`, true},
+		{"an encoded percent sign", sent("/v1/companies/a%252Fb"), normal(`companies/a%2Fb`), true},
 		{"a field given twice", sent("/v1/companies/A?name=companies/B"), `(Err ConflictingField)`, true},
 		{"and only then", sent("/v1/companies/A"), `(Err ConflictingField)`, false},
 		{"a parameter that does not decode", sent("/v1/companies/A?name=%zz"), normal(`companies/A`), false},

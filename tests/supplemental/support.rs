@@ -161,6 +161,35 @@ pub fn member() -> Presence {
     Presence::Member(Facts::unknown())
 }
 
+/// Goes on with a call for as long as it only asks whether rows exist, and says
+/// that they do, except for those that are missing.
+pub fn with_rows(
+    step: Result<authz::server::Step, authz::server::Status>,
+    missing: &[&str],
+) -> Result<authz::server::Step, authz::server::Status> {
+    use authz::server::{Evidence, Obligation, Step};
+    match step? {
+        Step::Pending(pending) => {
+            let name = match pending.obligation() {
+                Obligation::Read(demand)
+                    if demand.predicates().is_empty() && demand.evaluations().is_empty() =>
+                {
+                    demand.target().clone()
+                }
+                _ => return Ok(Step::Pending(pending)),
+            };
+            let row = if missing.contains(&name.as_str()) {
+                Presence::Absent
+            } else {
+                member()
+            };
+            let row = observation(&name, pending.revision(), row);
+            with_rows(pending.resume(Evidence::Row(row)), missing)
+        }
+        ready => Ok(ready),
+    }
+}
+
 pub fn row_demand(pending: &authz::server::Pending) -> &authz::server::Demand {
     let authz::server::Obligation::Read(demand) = pending.obligation() else {
         panic!("expected a row demand")
@@ -1069,13 +1098,17 @@ pub mod desc {
         let service = service_def("WidgetService", &[rec(3, options)], methods);
         let mut parts: Vec<_> = all.iter().map(|message| rec(4, message)).collect();
         parts.push(rec(6, &service));
+        let empty = "google/protobuf/empty.proto";
         let deps = [
             "authz/v1/annotations.proto",
             "google/api/resource.proto",
             "google/longrunning/operations.proto",
+            empty,
         ];
         let mut files = base_files();
         files.push(operations_proto());
+        let nothing = rec(4, &message_def("Empty", &[], &[]));
+        files.push(proto3_file(empty, "google.protobuf", &[], &[nothing]));
         files.push(proto3_file("api.proto", "etag.v1", &deps, &parts));
         file_set(&files)
     }

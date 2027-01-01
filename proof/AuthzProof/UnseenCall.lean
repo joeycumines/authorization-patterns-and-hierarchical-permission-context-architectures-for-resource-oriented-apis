@@ -84,7 +84,7 @@ theorem shielded_ends {p k d reply E out} (arr : Arranged s a m plan p) (adv : A
 
 /-- **What is withheld is refused in words fixed beforehand.** The denial `d` names what the caller wrote and the requirement's own key. It depends on the
     request and the rules, and on no evidence. -/
-theorem one_refusal {p k c} (marked : MarkedPlan plan) (prep : Prepare s a m plan (.Ok (.Pending p))) (shielded : Shielded s a m plan k c) : ∃ d, Denial.ForCheck (Domain s) c d ∧
+theorem one_refusal {p k c} (marked : MarkedPlan m plan) (prep : Prepare s a m plan (.Ok (.Pending p))) (shielded : Shielded s a m plan k c) : ∃ d, Denial.ForCheck (Domain s) c d ∧
     ∀ {E out rest}, Consume Resumes E (.Ok (.Pending p)) out rest → Over out → Withheld s a m plan E → Faulty out ∨ ∃ alerts, out = .Err {d with alerts} := by
   obtain ⟨single, at_, kept, sole⟩ := shielded
   obtain ⟨p₀, arr, adv⟩ := (arranged_any prep marked).resolve_left fun ⟨_, e, _⟩ => by cases e
@@ -102,7 +102,7 @@ def Alike (x y : Reply) : Prop := x = y ∨ ∃ st alerts, x = .Err st ∧ y = .
 
 open Authorization (Bound) in
 /-- The law for any answer the specification allows. -/
-theorem unseen_answer {call aliases reply k c} (marks : ∀ m ∈ s.store.catalog.methods.val, ∀ plan, Bound s.store.catalog m call aliases (some plan) → MarkedPlan plan)
+theorem unseen_answer {call aliases reply k c} (marks : ∀ m ∈ s.store.catalog.methods.val, ∀ plan, Bound s.store.catalog m call aliases (some plan) → MarkedPlan m plan)
     (answer : Answer Bound call aliases ⟨s, a⟩ reply)
     (look : Scan.Lookup (fun m => m.rpc = call.rpc) s.store.catalog.methods.val (some m)) (declared : m.disposition = .Requirements)
     (shielded : ∀ plan, Bound s.store.catalog m call aliases (some plan) → Shielded s a m plan k c)

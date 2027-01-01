@@ -109,11 +109,22 @@ def CreationSite (catalog : descriptor.Catalog) (c : request.Check) :=
     and a creation in its place (§4.2 rule 9, §4.3). -/
 def Remakes (src dst : request.Check) := Relation src dst .Relocate ∧ SamePlace src.address dst.address
 
+/-- The effect of such a call. What a stream does is its handler's to know. -/
+def Replacing (n : name.Name) : server.Effect → server.Effect
+  | .Delete _ => .DeleteAndCreate n n
+  | e => e
+
+theorem effect_same (e : server.Effect) : server.Effect.Insts.CoreCloneClone.clone e = .ok e := by
+  cases e <;> simp [server.Effect.Insts.CoreCloneClone.clone,nameClone,CatalogReady.copyPattern]
+
+theorem replacing (e : server.Effect) (n : name.Name) : replacing_effect e n = .ok (Replacing n e) := by
+  cases e <;> simp only [replacing_effect,Replacing,effect_same,nameClone,bind_ok]
+
 def NamedDestination (p : Pending) (catalog : descriptor.Catalog) (src c : request.Check)
     (n : name.Name) (item : Option Std.Usize) : Update Pending → Prop :=
   Pick (Remakes src c)
-    (Pick (src.permission.class = .Delete)
-      (· = (.Ok (),WithEffect p (item.getD FirstSlot) (.DeleteAndCreate n n))) (· = (.Ok (),p))) <|
+    (fun out => ∃ prior, p.effects.val[(item.getD FirstSlot).val]? = some prior ∧
+      out = (.Ok (),WithEffect p (item.getD FirstSlot) (Replacing n prior))) <|
   Pick (n.segments.val = []) (· = (.Ok (),p)) fun out =>
     ∃ id, n.segments.val.getLast? = some id ∧
     ∃ parent, Canonical parent ∧ parent.segments.val = Hierarchy.above n.segments.val ∧
@@ -244,10 +255,10 @@ theorem named_destination (p : Pending) (catalog : descriptor.Catalog) (src c : 
   obtain ⟨_,same,anew⟩ := remakes src c
   unfold Pending.named_destination NamedDestination
   refine known same (pick_iff anew (fun _ => ?_) (fun _ => ?_))
-  · obtain ⟨_,del,isDel⟩ := is_class src.permission.class .Delete
-    refine known del (pick_iff isDel (fun _ => ?_) (fun _ => ret rfl))
-    simp only [nameClone,slotOf,bind_ok,alloc.vec.Vec.index_mut_usize_eq,alloc.vec.Vec.deref_eq,
-      Slice.index_mut_usize_of_lt _ _ slot]
+  · refine known slotOf ?_
+    simp only [alloc.vec.Vec.index_mut_usize_eq,alloc.vec.Vec.index_usize_eq,alloc.vec.Vec.deref_eq,
+      Slice.index_usize_of_lt _ _ slot,Slice.index_mut_usize_of_lt _ _ slot,replacing,bind_ok,
+      List.getElem?_eq_getElem slot,Option.some.injEq,exists_eq_left']
     exact ret rfl
   refine known (nameSegments n) (known (Primitives.slice_is_empty_exact _) (pick_iff decide_eq_true_iff
     (fun _ => ret rfl) (fun ne => ?_)))
@@ -365,9 +376,8 @@ theorem Destination.keeps {a slots cost p catalog m target cs id item out}
     rcases h with ⟨c,first,n,at_,src,_,step⟩ | ⟨_,rfl⟩
     · have canonical := (inputs _ first.mem).name _ at_
       rcases step with ⟨_,step⟩ | ⟨_,_,_,_,_,check⟩
-      · rcases step with ⟨_,⟨_,rfl⟩ | ⟨_,rfl⟩⟩ | ⟨_,⟨_,rfl⟩ | ⟨_,_,_,_,parentOk,_,_,_,_,_,check⟩⟩
+      · rcases step with ⟨_,_,_,rfl⟩ | ⟨_,⟨_,rfl⟩ | ⟨_,_,_,_,parentOk,_,_,_,_,_,check⟩⟩
         · exact ⟨wider,by simp [WithEffect],Nat.le_refl _,rfl⟩
-        · exact skip
         · exact skip
         · exact (check.keeps queue slot parentOk).held
       · exact (check.keeps queue slot canonical).held

@@ -42,7 +42,7 @@ theorem Ordered.keep {p t e q} (here : t ∈ p.tasks.val) (h : AppliesFor p t e 
   exact ⟨later.sound o.reasoned, says.worded o.worded, ts, ds, by rw [later.tasks]; exact eq, asks, trail, by rw [says.outer]; exact outer⟩
 
 theorem Ordered.move {p} (i : Std.Usize) (o : Ordered p) : Ordered {p with cursor := i} :=
-  ⟨o.reasoned.moved rfl rfl rfl rfl rfl, ⟨o.worded.first, o.worded.batch, o.worded.after, o.worded.needs, o.worded.primary⟩, o.order⟩
+  ⟨o.reasoned.moved rfl rfl rfl rfl rfl (Nat.le_refl _), ⟨o.worded.first, o.worded.batch, o.worded.after, o.worded.needs, o.worded.primary⟩, o.order⟩
 
 /-- **How a call ends in an error**: it is refused, the host gave an answer that its question does not allow, or no question about permission is left
     and nothing refuses the call. -/
@@ -110,7 +110,7 @@ theorem past {f st} (o : Ordered f) (ends : Ends True f (.Err st)) :
     every check of the call itself was granted, or its resource is not there and the caller may know that. An empty batch is reported only to a caller
     who holds every permission an item would need everywhere under the parent, and without partial results the same holds of an item that names nothing.
     Every other check of every item was granted, or its resource is not there and the caller may know that. -/
-theorem validated {s : server.Server} {a : server.Authority} {m plan reply E st rest} (prep : Prepare s a m plan reply) (marked : MarkedPlan plan)
+theorem validated {s : server.Server} {a : server.Authority} {m plan reply E st rest} (prep : Prepare s a m plan reply) (marked : MarkedPlan m plan)
     (consumed : Consume Resumes E reply (.Err st) rest) (found : Finding st) : ∃ used, E = used ++ rest ∧
     (∀ c ∈ plan.operation.val, Granted s a m used c ∨ Vanished s a used c) ∧
     (IsBatch m plan → plan.items.val = [] → EmptyTold s a m plan) ∧
@@ -136,7 +136,7 @@ theorem validated {s : server.Server} {a : server.Authority} {m plan reply E st 
     have fits : i < UScalarTy.Usize.size := Nat.lt_of_lt_of_le lt (Nat.le_of_lt plan.items.bound)
     have at_ : plan.items.val[i]? = some it := by rw [List.getElem?_eq_getElem lt, eq]
     exact ((items_pass arr later (fun _ => clear _) (.inr sited) visited ⟨i, fits⟩ it at_).2 c mc).imp_right
-      fun ⟨_, h⟩ => h.resolve_left whole
+      fun h => h.elim (fun h => h.2.resolve_left whole) fun h => .inl h.1
 
 #print axioms validated
 end AuthzProof.Released

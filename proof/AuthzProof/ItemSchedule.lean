@@ -30,7 +30,7 @@ theorem Slotted.more {a n v w p} (h : Slotted a n v p) (le : v ≤ w) : Slotted 
   { h with queue := h.queue.more (Nat.le_refl _) le }
 
 theorem Slotted.placed {a n v p} {i : Std.Usize} (h : Slotted a n v p) (lt : i.val < n) : Placed p (some i) :=
-  ⟨by simpa [InSlot,h.order] using lt,by simpa [InSlot,h.statuses] using lt⟩
+  ⟨by simpa [InSlot,h.order] using lt,by simpa [InSlot,h.statuses] using lt,by simpa [InSlot,h.effects] using lt⟩
 
 theorem Slotted.enqueued {a n v w p q} (h : Slotted a n v p) (add : Enqueued a n w p q) :
     Slotted a n w q := by

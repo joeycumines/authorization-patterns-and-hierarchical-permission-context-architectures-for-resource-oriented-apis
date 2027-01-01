@@ -10,6 +10,10 @@ namespace AuthzProof.Enforcement
 def ValidateOnly (p : Pending) : Bool :=
   match p.plan with | none => false | some plan => plan.validate_only
 
+/-- A call changes nothing if it is a dry run, or a delete whose resource may be gone, and is. It fails for the absence of
+any other row of its own. -/
+def NoEffects (p : Pending) : Bool := p.verdict.absent || ValidateOnly p
+
 /-- Partition the original effect slots in request order. A failed slot
 retains its original index and its complete status, and authorizes no effect. -/
 inductive ReleasedSlots (dry : Bool) (statuses : List (Option server.Status)) :
@@ -42,7 +46,7 @@ theorem ReleasedSlots.unique {dry statuses i xs e f e' f'}
 
 def Releases (p : Pending) (ready : Ready) : Prop :=
   ready.alerts = p.alerts ∧ ready.plan = p.plan ∧ ready.selected = p.selected ∧
-    ReleasedSlots (ValidateOnly p) p.statuses.val 0 p.effects.val ready.effects.val ready.failed.val
+    ReleasedSlots (NoEffects p) p.statuses.val 0 p.effects.val ready.effects.val ready.failed.val
 
 private theorem effect_clone (e : server.Effect) :
     server.Effect.Insts.CoreCloneClone.clone e = .ok e := by

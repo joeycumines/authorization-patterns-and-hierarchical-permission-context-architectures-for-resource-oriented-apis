@@ -161,6 +161,67 @@ theorem Says.read_row {a n need} (row : ReadRow a n need p q) (ok : IsDenial (so
     exact ⟨ok, fun ne => by rw [first.batch]; exact of ne⟩
 end
 
+/-! ## The rows that a call needs beside its checks -/
+
+theorem requested_says {p n diag needed q} (h : RequestsRow p n diag needed q) (ok : IsDenial (some diag)) : Says p q := by
+  obtain ⟨⟨i, r⟩, place, h⟩ := h
+  have first : Says p r := by
+    rcases place.2 with ⟨_, e⟩ | ⟨_, ts, e, eq⟩
+    · dsimp only at e; exact e ▸ .refl p
+    · dsimp only at eq; exact eq ▸ .pushed e nofun (read_denial ok) trivial
+  refine first.trans ?_
+  rcases h with ⟨_, t, at_, rfl⟩ | ⟨_, rfl⟩
+  · refine .queued (Nat.le_of_eq (by rw [Slice.set_val, List.length_set])) fun x mx => ?_
+    rw [Slice.set_val] at mx
+    refine (List.mem_or_eq_of_mem_set mx).imp_right fun e => ?_
+    subst e
+    obtain ⟨t', d, at', read, _⟩ := place.read
+    cases at_.symm.trans at'
+    exact ⟨fun h => h.needs t (List.mem_of_getElem? at_), fun h => h.primary t (List.mem_of_getElem? at_), by unfold Asking; dsimp only; rw [read]; trivial⟩
+  · exact .refl _
+
+theorem resource_says {p cat n diag q} (h : RequestsResource p cat n diag q) (ok : IsDenial (some diag)) : Says p q :=
+  h.elim (fun h => requested_says h.2 ok) fun h => h.2 ▸ .refl p
+
+theorem primary_worded {domain m cs d} (h : PrimaryDenial domain m cs d) : IsDenial (some d) := by
+  obtain ⟨_, _, _, denial, _⟩ := h; exact check_denial denial
+
+theorem operation_says {p m plan q} (h : RequestsOperation p m plan q) : Says p q := by
+  rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, act, _, h⟩⟩⟩
+  · exact .refl _
+  · exact .refl _
+  · exact .refl _
+  cases at_ : act.address <;> rw [at_] at h <;> dsimp only at h
+  case Concrete =>
+    obtain ⟨_, prime, ⟨_, rfl⟩ | ⟨_, h⟩⟩ := h
+    · exact .refl _
+    · exact requested_says h (primary_worded prime)
+  all_goals subst h; exact .refl _
+
+theorem parent_says {p cat plan diag q} (h : RequestsParent p cat plan diag q) (ok : IsDenial (some diag)) : Says p q := by
+  unfold RequestsParent at h
+  repeat' split at h
+  all_goals first | exact resource_says h ok | (subst h; exact .refl _)
+
+theorem rows_say {s a m plan region diag p q} (h : RequestsResources s a m plan region diag p q) (ok : IsDenial (some diag)) : Says p q := by
+  rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, h⟩ | ⟨_, ⟨_, r, op, x, items, last⟩ | ⟨_, rfl⟩⟩⟩
+  · exact .refl _
+  · exact operation_says h
+  · refine ((operation_says op).trans (?_ : Says r x.1)).trans (last.elim (fun h => parent_says h.2 ok) fun h => h.2 ▸ .refl _)
+    suffices all : ∀ {n xs} {y x : RowState}, Pass (ItemRowTurn s a m plan region diag) (fun x y => y = x) n xs y x → Says y.1 x.1 from all items
+    intro n xs y x h
+    induction h with
+    | endAt e => cases e; exact .refl _
+    | stop _ step => obtain ⟨_, _, _, _, bad⟩ := step; cases bad
+    | more _ step _ ih =>
+      obtain ⟨_, _, r, ⟨target, _, row⟩, e⟩ := step
+      cases e
+      refine .trans ?_ ih
+      cases target with
+      | none => cases row; exact .refl _
+      | some => exact row.elim (fun h => h.2 ▸ .refl _) fun h => resource_says h.2 ok
+  · exact .refl _
+
 /-! ## The checks -/
 
 theorem lacked_says {p item addressed q} (h : Lacks p item addressed q) (of : item ≠ none → p.batch_denial ≠ none) : Says p q := by
@@ -170,9 +231,9 @@ theorem lacked_says {p item addressed q} (h : Lacks p item addressed q) (of : it
   cases item with
   | none =>
     rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩
-    · unfold Spared; split <;> exact .same rfl rfl rfl rfl rfl
     · exact .same rfl rfl rfl rfl rfl
-  | some i => rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact .same rfl rfl rfl rfl rfl
+    · exact .same rfl rfl rfl rfl rfl
+  | some i => rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩ <;> exact .same rfl rfl rfl rfl rfl
 
 theorem lost_says {p item addressed q} (h : Loses p item addressed q) (of : item ≠ none → p.batch_denial ≠ none) : Says p q := by
   rcases h with ⟨_, rfl⟩ | ⟨_, h⟩
@@ -463,9 +524,8 @@ theorem destination_trails {p cat m target cs id item out} (h : Destination p ca
   unfold Destination at h
   cases addr : m.address <;> rw [addr] at h <;> dsimp only at h
   · rcases h with ⟨c, _, n, _, src, _, ⟨_, h⟩ | ⟨_, _, _, _, denial, h⟩⟩ | ⟨_, h⟩
-    · rcases h with ⟨_, ⟨_, h⟩ | ⟨_, h⟩⟩ | ⟨_, ⟨_, h⟩ | ⟨_, _, _, _, _, _, _, _, _, denial, h⟩⟩
+    · rcases h with ⟨_, _, _, h⟩ | ⟨_, ⟨_, h⟩ | ⟨_, _, _, _, _, _, _, _, _, denial, h⟩⟩
       · cases h; exact .still (.same rfl rfl rfl rfl rfl) rfl
-      · cases h; exact .refl p
       · cases h; exact .refl p
       · exact collision_trails h (check_denial denial)
     · exact collision_trails h (check_denial denial)
@@ -568,24 +628,24 @@ theorem batch_order {p s a m plan q} (h : Batch p s a m plan q) (o : Outermost p
   · unfold EmptyBatch at h
     cases at_ : b.plan.blank <;> rw [at_] at h <;> dsimp only at h
     · rw [h]; exact ⟨(first _).1, (first _).2.1, fun _ => .inl (first _).2.2⟩
-    · rcases h with ⟨told, h⟩ | ⟨_, h⟩ <;> rw [h]
-      · refine ⟨(invalid_says (b.frame b.start) true).worded (start _).1, ordered (start b.start).2.1 (start b.start).2.2.2.1 (Nat.le_of_eq (by rw [show _ = _ from (start b.start).2.2.2.2])), fun _ => .inr ?_⟩
+    · rcases h with ⟨told, r, op, last⟩ | ⟨_, h⟩
+      · have says : Says (b.frame b.start) q := ((invalid_says _ true).trans (operation_says op)).trans
+          (last.elim (fun h => h.2 ▸ .refl _) fun h => parent_says h.2 denied)
+        refine ⟨says.worded (start _).1, ordered (says.asks (start _).2.1) (says.outer.trans (start b.start).2.2.2.1) (by rw [← (start b.start).2.2.2.2]; exact says.longer), fun _ => .inr ?_⟩
         subst setup
         exact ⟨_, at_, region, within, told⟩
-      · exact ⟨(first _).1, (first _).2.1, fun _ => .inl (first _).2.2⟩
+      · rw [h]; exact ⟨(first _).1, (first _).2.1, fun _ => .inl (first _).2.2⟩
   · have plan_ : b.plan = plan := by subst setup; rfl
     refine (?_ : Worded q ∧ InOrder q).imp_right fun x => ⟨x, fun none_ => (some_ none_).elim⟩
     rcases looked h with ⟨w, rfl⟩ | ⟨w, result, sch, fin⟩
     · exact ⟨(first w).1, (first w).2.1⟩
-    have says := items_say sch (start w).2.2.1
-    have worded := says.worded (start w).1
-    have asks := says.asks (start w).2.1
-    have outer := says.outer.trans (start w).2.2.2.1
-    have le : b.initial.tasks.val.length ≤ result.2.tasks.val.length := by rw [← (start w).2.2.2.2]; exact says.longer
+    have scheduled := items_say sch (start w).2.2.1
+    have longer {r} (says : Says (b.frame w) r) : b.initial.tasks.val.length ≤ r.tasks.val.length := by rw [← (start w).2.2.2.2]; exact says.longer
     unfold BatchSetup.AfterScheduling at fin
     split at fin
-    · obtain ⟨r, place, last⟩ := fin
-      have one : Trails result.2 r := by
+    · obtain ⟨r', rows, r, place, last⟩ := fin
+      have says := scheduled.trans (rows_say rows denied)
+      have one : Trails r' r := by
         rcases place with ⟨_, place⟩ | ⟨_, rfl⟩
         · exact destinations_trail place
         · exact .refl _
@@ -594,15 +654,12 @@ theorem batch_order {p s a m plan q} (h : Batch p s a m plan q) (o : Outermost p
         · exact .pushed e rfl fun _ => denied
         · exact .refl _
       have all := one.trans two
-      exact ⟨all.worded worded, all.inOrder (ordered asks outer le)⟩
+      exact ⟨all.worded (says.worded (start w).1), all.inOrder (ordered (says.asks (start w).2.1) (says.outer.trans (start w).2.2.2.1) (longer says))⟩
     · subst fin
-      have last := stop worded asks outer le (by rw [says.batch]; exact (start w).2.2.1)
+      have last := stop (scheduled.worded (start w).1) (scheduled.asks (start w).2.1) (scheduled.outer.trans (start w).2.2.2.1) (longer scheduled) (by rw [scheduled.batch]; exact (start w).2.2.1)
       exact ⟨last.1, last.2.1⟩
 
 /-! ## A call on one resource -/
-
-theorem primary_worded {domain m cs d} (h : PrimaryDenial domain m cs d) : IsDenial (some d) := by
-  obtain ⟨_, _, _, denial, _⟩ := h; exact check_denial denial
 
 theorem Outermost.order {p : Pending} (o : Outermost p) : InOrder p := ⟨p.tasks.val, [], (List.append_nil _).symm, o.asks, none_trail, o.outer⟩
 
@@ -629,22 +686,20 @@ theorem singular_order {p cat m plan out} (h : Singular p cat m plan out) (o : O
       obtain ⟨ts, e, rfl⟩ := h
       exact fine ((Says.pushed e nofun (fun _ => ok) trivial).trans (.same rfl rfl rfl rfl rfl))
   case none =>
+    have toward {e state target id out} (next : Says (Sole p e) state) (h : Destination state cat m target plan.operation id none out) : Worded out.2 ∧ InOrder out.2 :=
+      have before := fine ((sole _).trans next)
+      ⟨(destination_trails h).worded before.1, (destination_trails h).inOrder before.2⟩
     rcases h with ⟨_, h⟩ | ⟨_, h⟩
-    · cases h; exact fine (sole _)
+    · exact toward (.refl _) h
     generalize plan.target.getD lead.address = target at h
     cases target <;> dsimp only at h
     case Concrete n =>
       rcases h with ⟨_, h⟩ | ⟨_, state, member, h⟩
       · cases h; exact fine (sole _)
-      have placed : Says (Sole p (Proposed n p.kind)) state := by
-        rcases member with ⟨_, h⟩ | ⟨_, i, place⟩
-        · rw [h]; exact .refl _
-        · rcases place.2 with ⟨_, e⟩ | ⟨_, ts, e, eq⟩
-          · dsimp only at e; rw [e]; exact .refl _
-          · dsimp only at eq; rw [eq]; exact .pushed e nofun (read_denial ok) trivial
-      have before := fine ((sole _).trans placed)
-      have more := destination_trails h
-      exact ⟨more.worded before.1, more.inOrder before.2⟩
+      refine toward (e := Proposed n p.kind) ?_ h
+      rcases member with ⟨_, h⟩ | ⟨_, row⟩
+      · rw [h]; exact .refl _
+      · exact requested_says row ok
     case Wildcard => rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h <;> exact fine (sole _)
     all_goals cases h; exact fine (.same rfl rfl rfl rfl rfl)
 
@@ -670,6 +725,22 @@ private theorem collision_error {p c ty parent name item diag moving e q} (h : C
   | none => cases h; exact ok
   | some => obtain ⟨_, _, _, _, h⟩ := h; cases h
 
+private theorem destination_error {p cat m target cs id item e q} (h : Destination p cat m target cs id item (.Err e,q)) : IsDenial (some e) := by
+  unfold Destination at h
+  cases addr : m.address <;> rw [addr] at h <;> dsimp only at h
+  · rcases h with ⟨c, _, n, _, src, _, ⟨_, h⟩ | ⟨_, _, _, _, denial, h⟩⟩ | ⟨_, h⟩
+    · rcases h with ⟨_, _, _, h⟩ | ⟨_, ⟨_, h⟩ | ⟨_, _, _, _, _, _, _, _, _, denial, h⟩⟩
+      · cases h
+      · cases h
+      · exact collision_error h (check_denial denial)
+    · exact collision_error h (check_denial denial)
+    · cases h
+  · rcases h with ⟨_, h⟩ | ⟨_, h⟩
+    · cases target <;> dsimp only at h
+      case Concrete => obtain ⟨_, denial, h⟩ := h; exact collision_error h (creation_denial denial)
+      all_goals obtain ⟨_, _, _, denial, h⟩ := h; cases h; exact issued_denial denial
+    · cases h
+
 theorem singular_error {p cat m plan e q} (h : Singular p cat m plan (.Err e,q)) : IsDenial (some e) ∨ e = Handler.unavailable p.domain := by
   obtain ⟨_, _, lead, _, diag, prime, h⟩ := h
   unfold AtTarget at h
@@ -680,27 +751,14 @@ theorem singular_error {p cat m plan e q} (h : Singular p cat m plan (.Err e,q))
     | none => cases h; exact .inr rfl
     | some => obtain ⟨_, _, h⟩ := h; cases h
   rcases h with ⟨_, h⟩ | ⟨_, h⟩
-  · cases h
+  · exact .inl (destination_error h)
   generalize plan.target.getD lead.address = target at h
   cases target <;> dsimp only at h
   case Wildcard => rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
   case Concrete n =>
     rcases h with ⟨_, h⟩ | ⟨_, state, _, h⟩
     · cases h
-    refine .inl ?_
-    unfold Destination at h
-    cases addr : m.address <;> rw [addr] at h <;> dsimp only at h
-    · rcases h with ⟨c, _, n, _, src, _, ⟨_, h⟩ | ⟨_, _, _, _, denial, h⟩⟩ | ⟨_, h⟩
-      · rcases h with ⟨_, ⟨_, h⟩ | ⟨_, h⟩⟩ | ⟨_, ⟨_, h⟩ | ⟨_, _, _, _, _, _, _, _, _, denial, h⟩⟩
-        · cases h
-        · cases h
-        · cases h
-        · exact collision_error h (check_denial denial)
-      · exact collision_error h (check_denial denial)
-      · cases h
-    · rcases h with ⟨_, _, denial, h⟩ | ⟨_, h⟩
-      · exact collision_error h (creation_denial denial)
-      · cases h
+    · exact .inl (destination_error h)
   all_goals cases h
 
 #print axioms batch_order

@@ -38,8 +38,9 @@ def _root_.authz.server.verdict.Verdict.reason (v : Verdict) : Option server.Sta
 def _root_.authz.server.verdict.Verdict.said (v : Verdict) : Option server.Status :=
   if v.refused then v.reason else none
 
-/-- Nothing is known yet. -/
-abbrev NoVerdict : Verdict := ⟨false, false, false, none⟩
+/-- Nothing is known yet. An item may say that its row can be gone already. -/
+abbrev Unheard (spares : Bool) : Verdict := ⟨spares, false, false, false, none⟩
+abbrev NoVerdict : Verdict := Unheard false
 
 /-- A row that the request names is absent. To report that would show that a concealed name led somewhere. -/
 def _root_.authz.server.verdict.Verdict.missed (v : Verdict) : Verdict :=
@@ -49,7 +50,8 @@ def _root_.authz.server.verdict.Verdict.missed (v : Verdict) : Verdict :=
 def _root_.authz.server.verdict.Verdict.veiled (v : Verdict) : Verdict :=
   {v with concealed := true, refused := v.refused || v.absent}
 
-theorem verdict_open : Verdict.open = .ok NoVerdict := rfl
+theorem verdict_open (spares : Bool) : Verdict.open spares = .ok (Unheard spares) := rfl
+theorem verdict_spares (v : Verdict) : Verdict.impl.spares v = .ok v.spares := rfl
 theorem verdict_is_absent (v : Verdict) : Verdict.is_absent v = .ok v.absent := rfl
 theorem verdict_is_concealed (v : Verdict) : Verdict.is_concealed v = .ok v.concealed := rfl
 theorem verdict_is_refused (v : Verdict) : Verdict.is_refused v = .ok v.refused := rfl
@@ -100,7 +102,7 @@ theorem verdict_refusal (v : Verdict) : Verdict.refusal v = .ok v.said := by
 
 /-- **A missing row and a concealed name refuse together**, whichever is found first. -/
 theorem Verdict.meet (v : Verdict) : v.missed.veiled = v.veiled.missed ∧ v.missed.veiled.refused = true := by
-  obtain ⟨r, a, c, f⟩ := v
+  obtain ⟨s, r, a, c, f⟩ := v
   cases r <;> cases a <;> cases c <;> exact ⟨rfl, rfl⟩
 
 def _root_.authz.server.verdict.Verdict.all (v : Verdict) (cs : List Cause) : Verdict :=

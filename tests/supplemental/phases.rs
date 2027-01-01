@@ -127,7 +127,7 @@ fn names_that_are_looked_up_late_decide_as_early_ones_do() {
         let one = pin.authorize_with_aliases(request.as_call(), &aliases);
         let pending = begin(&server, names).map_err(|_| ()).unwrap();
         let two = pin.resolve_batch(pending, "r1", &aliases);
-        match (one, two) {
+        match (with_rows(one, &[]), with_rows(two, &[])) {
             (Ok(Step::Ready(_)), Ok(Step::Ready(_))) => assert!(is_ready),
             (Err(one), Err(two)) => {
                 assert!(

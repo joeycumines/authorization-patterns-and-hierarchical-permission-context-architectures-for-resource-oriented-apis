@@ -4,8 +4,8 @@ public import AuthzProof.Segments
 
 /-! AIP-127 and `google/api/http.proto`: `Segment = "*" | "**" | LITERAL |
     Variable`. A literal is percent-encoded like the target it must match. A
-    decoded segment that would be a separator, a dot segment or a second
-    escape is refused (§3.4). -/
+    decoded segment that some reader would split, or take for a dot segment,
+    is refused. Whether a name may hold it is another question (§3.4). -/
 @[expose] public section
 open Aeneas.Bounded authz Std.Do request.gateway
 set_option linter.deprecated.syntax false
@@ -41,12 +41,11 @@ theorem Finds.append {x : Result (Option α)} {Q : List Std.U8 → α → Prop} 
 /-! ## One segment -/
 
 def star : Std.U8 := ⟨42, by decide⟩
-def dash : Std.U8 := ⟨45, by decide⟩
 def slash : Std.U8 := ⟨47, by decide⟩
 
-private theorem single_byte (c : Std.U8) (bs : Slice Std.U8) :
-    Tests (if (bs.len != (⟨1, by decide⟩ : Std.Usize)) = true then Result.ok false else
-      Slice.index_usize bs (⟨0, by decide⟩ : Std.Usize) >>= fun i => Result.ok (decide (i = c))) (bs.val = [c]) := by
+theorem single_bytes (bs : Slice Std.U8) : Tests (is_single_bytes bs) (bs.val = [star]) := by
+  change Tests (if (bs.len != (⟨1, by decide⟩ : Std.Usize)) = true then Result.ok false else
+    Slice.index_usize bs (⟨0, by decide⟩ : Std.Usize) >>= fun i => Result.ok (decide (i = star))) _
   by_cases one : bs.val.length = 1
   · obtain ⟨x, e⟩ := List.length_eq_one_iff.mp one
     have l : bs.len = (⟨1, by decide⟩ : Std.Usize) := UScalar.val_inj (by rw [Slice.len_val, one])
@@ -56,9 +55,6 @@ private theorem single_byte (c : Std.U8) (bs : Slice Std.U8) :
   · have l : ¬ bs.len = (⟨1, by decide⟩ : Std.Usize) := fun h => one (by rw [← Slice.len_val, h])
     rw [ite_eq_left (by simpa using l)]
     exact ⟨_, rfl, by simp; intro h; rw [h] at one; exact one rfl⟩
-
-theorem single_bytes (bs : Slice Std.U8) : Tests (is_single_bytes bs) (bs.val = [star]) := single_byte star bs
-theorem dash_bytes (bs : Slice Std.U8) : Tests (is_dash_bytes bs) (bs.val = [dash]) := single_byte dash bs
 
 theorem rest_bytes (bs : Slice Std.U8) : Tests (is_rest_bytes bs) (bs.val = [star, star]) := by
   unfold is_rest_bytes
@@ -81,37 +77,69 @@ theorem rest_bytes (bs : Slice Std.U8) : Tests (is_rest_bytes bs) (bs.val = [sta
     rw [ite_eq_left (by simpa using l)]
     exact ⟨_, rfl, by simp; intro h; rw [h] at two; exact two rfl⟩
 
-/-- `t` is the segment that the raw text stands for. A bare `-` is kept for
-    the wildcard rules, which decide whether it is allowed. -/
+/-- Every reader of a path sees one segment here, and the same one. -/
+def OneSegment (bs : List Std.U8) : Prop :=
+  bs ≠ [] ∧ bs.map UScalar.val ≠ [46] ∧ bs.map UScalar.val ≠ [46, 46] ∧ ∀ b ∈ bs, b.val ≠ 47 ∧ b.val ≠ 92
+
+private theorem unsplit (xs : List Std.U8) : Tests (is_one_segment_loop0 ⟨xs⟩) (∀ b ∈ xs, b.val ≠ 47 ∧ b.val ≠ 92) := by
+  induction xs with
+  | nil => exact ⟨true, rfl, by simp⟩
+  | cons x xs ih =>
+    have turn : (x.val ≠ 47 ∧ x.val ≠ 92) ∧ is_one_segment_loop0.body ⟨x :: xs⟩ = .ok (.cont ⟨xs⟩) ∨
+        ¬ (x.val ≠ 47 ∧ x.val ≠ 92) ∧ is_one_segment_loop0.body ⟨x :: xs⟩ = .ok (.done false) := by
+      rcases x with ⟨n, h⟩
+      simp only [is_one_segment_loop0.body, core.slice.iter.IteratorSliceIter.next, bind_ok]
+      split <;> simp_all [show UScalarTy.U8.size = 256 by decide]
+    change Tests (iterate _ (xs.length + 1 + 1) _) _
+    rcases turn with ⟨ok, step⟩ | ⟨bad, step⟩
+    · rw [iterate_step step]
+      exact Tests.same ih (by simp [ok])
+    · rw [iterate_done step]
+      exact ⟨false, rfl, by simpa using fun a b => (bad ⟨a, b⟩).elim⟩
+
+theorem one_segment (bs : Slice Std.U8) : Tests (is_one_segment bs) (OneSegment bs.val) := by
+  rcases bs with @⟨xs, h, view⟩
+  cases Subsingleton.elim view (instReverseView xs)
+  obtain ⟨b, run, plain⟩ := unsplit xs
+  let dot : Std.U8 := ⟨46, by decide⟩
+  match xs, h with
+  | [], h => exact ⟨false, rfl, by simp [OneSegment]⟩
+  | [x], h =>
+    by_cases at_ : x = dot
+    · subst at_; exact ⟨false, rfl, by simp [OneSegment, dot]⟩
+    · have other : x.val ≠ 46 := fun e => at_ (UScalar.val_inj e)
+      refine ⟨b, ?_, by simp [OneSegment, other, plain]⟩
+      exact (ite_eq_right at_).trans run
+  | [x, y], h =>
+    by_cases at_ : x = dot
+    · by_cases also : y = dot
+      · subst at_ also; exact ⟨false, rfl, by simp [OneSegment, dot]⟩
+      · have other : y.val ≠ 46 := fun e => also (UScalar.val_inj e)
+        refine ⟨b, ?_, by simp [OneSegment, other, plain]⟩
+        exact (ite_eq_left at_).trans ((ite_eq_right also).trans run)
+    · have other : x.val ≠ 46 := fun e => at_ (UScalar.val_inj e)
+      refine ⟨b, ?_, by simp [OneSegment, other, plain]⟩
+      exact (ite_eq_right at_).trans run
+  | x :: y :: z :: tail, h => exact ⟨b, run, by simp [OneSegment, plain]⟩
+
+/-- `t` is the segment that the raw text stands for. -/
 structure SegmentText (raw : List Std.U8) (t : Str) : Prop where
   decoded : Decoded false raw t.bytes.val
-  plain : Segment t.bytes.val ∨ t.bytes.val = [dash]
+  plain : OneSegment t.bytes.val
   text : Utf8Valid t.bytes.val
 
 theorem SegmentText.unique {raw s t} (h : SegmentText raw s) (g : SegmentText raw t) : s = t :=
   NameParse.str_ext (h.decoded.unique g.decoded)
 
-theorem SegmentText.nonempty {raw t} (h : SegmentText raw t) : t.bytes.val ≠ [] := by
-  rcases h.plain with p | p
-  · intro e; rw [e] at p; simp [Segment] at p
-  · rw [p]; simp
+theorem SegmentText.nonempty {raw t} (h : SegmentText raw t) : t.bytes.val ≠ [] := h.plain.1
 
 theorem segment_finds (raw : Slice Std.U8) (live : Live raw.val) : Finds (decode_segment raw) (SegmentText raw.val) := by
   unfold decode_segment
-  refine (Finds.step (percent_decode_finds raw false live.room) rfl (Q := fun (v : alloc.vec.Vec Std.U8) (t : Str) => (Segment v.val ∨ v.val = [dash]) ∧ Utf8Valid v.val ∧ t.bytes.val = v.val)
+  refine (Finds.step (percent_decode_finds raw false live.room) rfl (Q := fun (v : alloc.vec.Vec Std.U8) (t : Str) => OneSegment v.val ∧ Utf8Valid v.val ∧ t.bytes.val = v.val)
     fun v d => ?_).same fun t => ⟨fun h => ⟨t.bytes, h.decoded, h.plain, h.text, rfl⟩, fun ⟨v, a, b, c, e⟩ => ⟨by rw [e]; exact a, by rw [e]; exact b, by rw [e]; exact c⟩⟩
   have small := d.length
   have live' : v.val.length ≤ Capacity.isizeMax := Nat.le_trans small live
-  obtain ⟨b, run, iff⟩ := segmentTest v
-  simp only [alloc.vec.Vec.deref_eq, run, bind_ok]
-  cases b with
-  | true =>
-    rw [ite_eq_left rfl]
-    exact (text_finds v live').same fun t => and_iff_right (.inl (iff.mp rfl))
-  | false =>
-    rw [ite_eq_right (by simp)]
-    have no : ¬ Segment v.val := fun h => by cases iff.mpr h
-    exact (Finds.test (dash_bytes v) (fun _ => text_finds v live') (fun _ => rfl)).same fun t => by rw [or_iff_right no]
+  exact Finds.test (one_segment v) (fun _ => text_finds v live') (fun _ => rfl)
 
 /-! ## The segments of a target -/
 

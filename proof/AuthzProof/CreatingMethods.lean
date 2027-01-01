@@ -188,9 +188,10 @@ theorem no_variables {rs : Vec descriptor.Requirement} {target vars} (items : �
     · rw [items _ List.mem_cons_self same] at alone; cases alone
     · rw [e]; exact start
 
-/-- A method that creates says where: each item of a batch at one parent of its own, and the type is one a resource is declared with. -/
+/-- A method that creates says where: each item of a batch at one parent of its own, and the type is one a resource is declared with. Its one reply says that
+    it did, so it is no stream. -/
 def Creates (m : descriptor.Method) : Prop := ∀ a, m.address = some a → a.operation = .Create ∨ a.operation = .BatchCreate →
-  ResourceType a.resource_type ∧ (a.binding.per_item = true → a.binding.target = .Root ∨ a.binding.target = .Parent pb%"requests[].parent" ∧ a.binding.wildcard_variables.val = [])
+  m.server_streaming = false ∧ ResourceType a.resource_type ∧ (a.binding.per_item = true → a.binding.target = .Root ∨ a.binding.target = .Parent pb%"requests[].parent" ∧ a.binding.wildcard_variables.val = [])
 
 theorem Creates.bare {m : descriptor.Method} (h : m.address = none) : Creates m := fun _ e => by rw [h] at e; cases e
 
@@ -237,7 +238,7 @@ theorem creating_shape {s input r op a} (h : AddressRule s input r op (.Ok a)) (
 
 theorem standard_creates {s svc rpc rs path pkg opts m} (types : ∀ r ∈ rs.val, ResourceType r.resource_type)
     (read : StandardMethod (LayoutOf s svc rpc rs) s rpc path pkg opts rs (.Ok m)) : Creates m := by
-  rcases read with ⟨_, read⟩ | ⟨_, bad⟩
+  rcases read with ⟨⟨_, _, unary⟩, read⟩ | ⟨_, bad⟩
   case inr => cases bad
   obtain ⟨_ | input, _, read⟩ := read
   · cases read
@@ -259,7 +260,7 @@ theorem standard_creates {s svc rpc rs path pkg opts m} (types : ∀ r ∈ rs.va
     intro b e creates
     cases e
     obtain ⟨ty, none_, place⟩ := creating_shape addr creates
-    refine ⟨ty ▸ types r (List.mem_of_getElem? here), fun per => (place per).imp_right fun parent => ⟨parent, ?_⟩⟩
+    refine ⟨unary, ty ▸ types r (List.mem_of_getElem? here), fun per => (place per).imp_right fun parent => ⟨parent, ?_⟩⟩
     change a.binding.per_item = true at per
     change (if a.binding.per_item then a.binding.wildcard_variables else vars).val = []
     rw [ite_eq_left per]; exact none_
@@ -287,11 +288,11 @@ theorem explicit_creates {s available api svc rpc own path opts free m} (types :
     rcases List.mem_append.mp mx with old | last
     · exact good x old
     · cases List.mem_singleton.mp last; exact parent_item one
-  have attached {base} (bare : base.address = none) (reqs : base.requirements = rs)
+  have attached {base} (bare : base.address = none) (reqs : base.requirements = rs) (streams : base.server_streaming = rpc.server_streaming)
       (h : AttachDeclared (Explicit s available api svc rpc own) input output opts free base (.Ok m)) : Creates m := by
     obtain ⟨mid, shape, _, _, h⟩ := Then.ok h
     have here : Creates mid := by
-      obtain ⟨_, _, ⟨_, found, matched, h⟩ | ⟨_, e⟩⟩ := shape
+      obtain ⟨_, _, ⟨⟨_, _, unary⟩, found, matched, h⟩ | ⟨_, e⟩⟩ := shape
       case inr => cases e; exact .bare bare
       match found with
       | .Err _ => cases h
@@ -305,7 +306,7 @@ theorem explicit_creates {s available api svc rpc own path opts free m} (types :
         intro b e creates
         cases e
         obtain ⟨ty, _, place⟩ := creating_shape addr creates
-        refine ⟨ty ▸ types r (List.mem_of_getElem? at_), fun per => ?_⟩
+        refine ⟨streams.trans unary, ty ▸ types r (List.mem_of_getElem? at_), fun per => ?_⟩
         rcases place per with root | parent
         · exact .inl root
         · exact .inr ⟨parent, no_variables (fun x mx same => items x (reqs ▸ mx) (same.trans parent)) declared⟩
@@ -315,10 +316,10 @@ theorem explicit_creates {s available api svc rpc own path opts free m} (types :
     · cases e; exact here
     · cases e; exact here
   obtain ⟨_, _, ⟨_, read⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, _, _, read⟩⟩⟩ := Then.ok read
-  · exact attached rfl rfl read
+  · exact attached rfl rfl rfl read
   · cases bad
   obtain ⟨_, _, read⟩ := Then.ok read
-  exact attached rfl rfl read
+  exact attached rfl rfl rfl read
 
 /-! ### The created type is in the catalog -/
 
@@ -466,7 +467,7 @@ theorem catalog_creates {bytes service tags advisory lite c} (h : CatalogMeaning
     · rw [own_] at yes; cases yes
     · obtain ⟨_, path, e⟩ := own_
       rw [e] at yes; cases yes
-      exact (((all d md) a at_ creates).1 _ path).elim
+      exact (((all d md) a at_ creates).2.1 _ path).elim
   · exact known
 
 #print axioms catalog_creates

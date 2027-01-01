@@ -892,7 +892,7 @@ fn updated(
     body.extend(num(3, u64::from(partial)));
     let pin = server.pin(&caller(), "r1").unwrap();
     let step = pin.authorize_with_aliases(call(BATCH, body).as_call(), aliases);
-    match step {
+    match with_rows(step, &[]) {
         Err(status) => vec![Some(status.code())],
         Ok(Step::Ready(_)) => vec![None],
         Ok(Step::Pending(pending)) => {

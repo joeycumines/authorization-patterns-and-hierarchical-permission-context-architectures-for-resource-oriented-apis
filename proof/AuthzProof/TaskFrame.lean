@@ -3,16 +3,14 @@ public import AuthzProof.Schedule
 public import AuthzProof.ResumeState
 
 /-! Before effects have been assigned, a check may request evidence,
-    but cannot allocate a destination or a bare membership test. In
-    particular an empty batch or a malformed target can still wait for
-    an outer check without leaving a dangling effect index. -/
+    but cannot allocate a destination. In particular an empty batch or a
+    malformed target can still wait for an outer check, or for a row that
+    may be missing, without leaving a dangling effect index. -/
 @[expose] public section
 open Aeneas.Bounded authz server.flow
 namespace AuthzProof.Enforcement
 
-def NeedsSlot (t : server.flow.Task) : Prop :=
-  (∃ parent id ps, t.work = .Destination parent id ps none) ∨
-    ((∃ d, t.work = .Read d) ∧ t.needs.val = [])
+def NeedsSlot (t : server.flow.Task) : Prop := ∃ parent id ps, t.work = .Destination parent id ps none
 
 def ChecksOnly (ts : Tasks) := ∀ t ∈ ts.val, ¬ NeedsSlot t
 
@@ -38,7 +36,7 @@ theorem ReadRow.checks_only {a n need p q} (h : ReadRow a n need p q) (old : Che
   intro x mem
   change x ∈ (placed.2.tasks.set placed.1 {t with work := .Read d,needs}).val at mem
   rw [Slice.set_val] at mem
-  have new : ¬ NeedsSlot {t with work := .Read d,needs} := by simp [NeedsSlot,append]
+  have new : ¬ NeedsSlot {t with work := .Read d,needs} := by simp [NeedsSlot]
   rcases place.2 with ⟨_,eq⟩ | ⟨index,ts,eq,state⟩
   · rw [eq] at mem
     exact (List.mem_or_eq_of_mem_set mem).elim (old x) (fun same => same.symm ▸ new)
@@ -136,7 +134,7 @@ theorem Framed.resume {p : Pending} (frame : Framed p) (live : p.cursor.val < p.
     Resumable p := by
   refine ⟨frame.aligned,live,?_,by have := frame.alerts;omega⟩
   intro task mem parent id ps h
-  exact Nat.pos_of_ne_zero fun e => frame.slots e task mem (.inl ⟨_,_,_,h⟩)
+  exact Nat.pos_of_ne_zero fun e => frame.slots e task mem ⟨_,_,_,h⟩
 
 #print axioms Scheduled.checks_only
 #print axioms Framed.resume

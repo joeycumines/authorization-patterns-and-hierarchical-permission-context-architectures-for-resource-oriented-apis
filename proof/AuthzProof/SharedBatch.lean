@@ -1,7 +1,8 @@
 module
 public import AuthzProof.Hoisting
 
-/-! §4.2. BatchUpdate implicitly shares update_mask and allow_missing.
+/-! §4.2. BatchUpdate implicitly shares update_mask and allow_missing. The
+    child request of a BatchDelete may have an allow_missing of its own.
     A shared target or condition must bind the same value at both levels.
     An unrelated `parent` on a custom method is not a batch binding. -/
 @[expose] public section
@@ -57,7 +58,8 @@ def Hoisted (s : Schema) (m : descriptor.Method) (input child : Message) (items 
   let done := Hoisting s input child items m.requirements.val
   Pick (StandardIs m .BatchUpdate)
     (Then (SharedControl input child pb%"update_mask") fun _ =>
-      Then (SharedControl input child pb%"allow_missing") fun _ => done) done
+      Then (SharedControl input child pb%"allow_missing") fun _ => done)
+    (Pick (StandardIs m .BatchDelete) (Then (BoolField child pb%"allow_missing") fun _ => done) done)
 
 private theorem hoist_rows {s : Schema} (linked : Ready s) {input child}
     (outer : input ∈ s.messages.val) (inner : child ∈ s.messages.val) (v : Vec Str)
@@ -97,13 +99,23 @@ theorem hoisted_gives {s : Schema} (linked : Ready s) {input child}
     (outer : input ∈ s.messages.val) (inner : child ∈ s.messages.val) (m : descriptor.Method) (items : Str) :
     Gives Eq (descriptor.register.Schema.hoisted_fields s m input child items) (Hoisted s m input child items) := by
   unfold descriptor.register.Schema.hoisted_fields Hoisted
+  have done : Gives Eq (do
+      let hoisted ← descriptor.register.shared_fields input child items
+      let iter ← core.slice.Slice.iter (alloc.vec.Vec.deref m.requirements)
+      descriptor.register.Schema.hoisted_fields_loop0 iter s input child hoisted)
+      (Hoisting s input child items m.requirements.val) :=
+    bind_fact (shared_fields_give input child items) fun v _ => known rfl (hoist_rows linked outer inner v _)
   refine pick_test (standard_is m _) ?_ ?_
-  · intro _
+  · intro update
     refine known rfl (tries (shared_control_gives s input child pb%"update_mask") (fun _ _ => ?_) (by passes))
     refine known rfl (tries (shared_control_gives s input child pb%"allow_missing") (fun _ _ => ?_) (by passes))
-    exact bind_fact (shared_fields_give input child items) fun v _ => known rfl (hoist_rows linked outer inner v _)
-  · exact fun _ => bind_fact (shared_fields_give input child items) fun v _ =>
-      known rfl (hoist_rows linked outer inner v _)
+    obtain ⟨b,run,iff⟩ := standard_is m .BatchDelete
+    have other : b = false := Bool.eq_false_iff.mpr fun h => by
+      obtain ⟨a,at_,op⟩ := iff.mp h; obtain ⟨a',at',op'⟩ := update
+      cases at_.symm.trans at'; cases op.symm.trans op'
+    exact known run (becomes (ite_eq_right (by simp [other])) done)
+  · exact fun _ => pick_test (standard_is m _)
+      (fun _ => known rfl (tries (bool_field_gives child _) (fun _ _ => done) (by passes))) (fun _ => done)
 
 def ItemsOf (rs : Slice descriptor.Requirement) (id : Str) :=
   ∀ r ∈ rs.val, r.binding.per_item = true → r.permission.resource_type = id

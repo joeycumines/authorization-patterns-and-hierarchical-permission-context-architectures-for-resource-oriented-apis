@@ -86,11 +86,11 @@ def plan : request.Plan :=
   ⟨⟨[check],by decide⟩,⟨[],by decide⟩,t%"",⟨[],by decide⟩,none,none,some (.Concrete child),
     false,none,false,false,false,false⟩
 def task : server.flow.Task :=
-  ⟨.Read ⟨child,⟨[],by decide⟩,⟨[],by decide⟩⟩, denial, ⟨[],by decide⟩, .CheckOnly, ⟨[],by decide⟩⟩
+  ⟨.Read ⟨child,⟨[],by decide⟩,⟨[],by decide⟩⟩, denial, ⟨[],by decide⟩, .CheckOnly, ⟨[],by decide⟩, true⟩
 def gate : server.flow.Step :=
   .Pending ⟨t%"r42", t%"alice/session-1", t%"widgets.example", ⟨[], by decide⟩,
     ⟨[rule], by decide⟩, ⟨[], by decide⟩, .FailClosed, some plan, ⟨[task], by decide⟩, ⟨0, by decide⟩,
-    ⟨[.Read child], by decide⟩, ⟨[], by decide⟩, ⟨false,false,false,none⟩, ⟨[], by decide⟩, none, ⟨0,by decide⟩, none, false, false, t%"", false, false, .Read,
+    ⟨[.Read child], by decide⟩, ⟨[], by decide⟩, ⟨false,false,false,false,none⟩, ⟨[], by decide⟩, none, ⟨0,by decide⟩, none, false, false, t%"", false, false, .Read,
     none, ⟨[], by decide⟩, ⟨0, by decide⟩, none⟩
 
 kernel_reduction from_wire :

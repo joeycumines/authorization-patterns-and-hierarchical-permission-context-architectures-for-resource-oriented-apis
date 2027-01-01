@@ -204,7 +204,8 @@ of all three targets.
   is allowed throughout. A client also defers a wildcard whose rows only the server can
   filter.
 - `release_proven` and `life_proven` let one thing through without its permission: an idempotent
-  delete whose resource is not there. The caller may learn that it is missing, and
+  delete whose resource is not there, as a call of its own or as a request of a
+  BatchDelete. The caller may learn that it is missing, and
   nothing is changed. A name that led where the caller may not see counts as not there,
   unless its permission was granted. In a partial batch they speak of the requests not reported as
   failed. Permissions declared for each request are stated for a batch field that

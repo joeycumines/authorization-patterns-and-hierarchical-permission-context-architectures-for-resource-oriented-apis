@@ -238,6 +238,19 @@ theorem addressed (m : descriptor.Method) (c : request.Check) :
   | none => exact ⟨false,rfl,by simp⟩
   | some a => exact (same_field c.target a.1).same (by simp)
 
+/-- One of the names that the call supplies led nowhere, in a field other than the addressed one. -/
+def MissesAnother (m : descriptor.Method) (cs : List request.Check) : Prop := ∃ c ∈ cs, c.missing = true ∧ ¬ Addressed m c
+
+theorem misses_another (m : descriptor.Method) (cs : Slice request.Check) :
+    Tests (server.flow.misses_another m cs) (MissesAnother m cs.val) := by
+  unfold server.flow.misses_another server.flow.misses_another_loop MissesAnother
+  rw [core.slice.iter.into_iter_eq_ok, bind_ok]
+  refine Scan.any (server.flow.misses_another_loop.body m) (fun c => c.missing = true ∧ ¬ Addressed m c) rfl ?_ cs.val
+  intro c rest
+  obtain ⟨b,run,means⟩ := addressed m c
+  cases missing : c.missing <;> cases b <;>
+    simp [server.flow.misses_another_loop.body, missing, run, ← means]
+
 /-- The call's effect is on the target of this check. A custom method can address one resource and change another. -/
 def ActedOn (m : descriptor.Method) (c : request.Check) (cs : Checks) : Prop :=
   match m.address with
@@ -265,31 +278,76 @@ def Mutation : descriptor.AccessClass → server.ReadKind
   | .Read => .Read
   | _ => .Write
 
+def DeclaredKind (m : descriptor.Method) (cs : Checks) : server.ReadKind → Prop :=
+  Pick (m.server_streaming = true) (· = .OpenStream)
+    (Pick (cs.val = [] ∨ m.effect = .ReadOnly) (· = .Read)
+      (fun k => ∃ c, Action cs c ∧ k = Mutation c.permission.class))
+
 def Kind (m : descriptor.Method) (cs : Checks) : server.ReadKind → Prop :=
   match m.address with
   | some address => (· = Operation address.operation)
-  | none => Pick (m.server_streaming = true) (· = .OpenStream)
-    (Pick (cs.val = [] ∨ m.effect = .ReadOnly) (· = .Read)
-      (fun k => ∃ c, Action cs c ∧ k = Mutation c.permission.class))
+  | none => DeclaredKind m cs
+
+theorem declared_kind (m : descriptor.Method) (cs : Checks) :
+    Gives Eq (server.declared_kind m cs) (DeclaredKind m cs) := by
+  unfold server.declared_kind DeclaredKind
+  refine pick (fun _ => ret rfl) (fun _ => ?_)
+  conv => arg 3;rw [pick_or]
+  refine known (Primitives.slice_is_empty_exact _) (pick_iff decide_eq_true_iff
+    (fun _ => ret rfl) (fun ne => ?_))
+  obtain ⟨i,x,call,get,only⟩ := action ne
+  have effect : descriptor.Method.impl.effect m = .ok m.effect := rfl
+  simp only [effect,bind_ok,only,exists_eq_left,call,get]
+  cases m.effect <;> first
+    | (rw [pick_true rfl]; exact ret rfl)
+    | (rw [pick_false (by simp)]; cases x.permission.class <;> exact ret rfl)
+
+theorem operation_kind (op : descriptor.Standard) : server.read_kind_for op = .ok (Operation op) := by cases op <;> rfl
 
 theorem kind (m : descriptor.Method) (cs : Checks) :
     Gives Eq (server.read_kind m cs) (Kind m cs) := by
   unfold server.read_kind Kind
   cases m.address with
+  | some a => dsimp only; rw [operation_kind]; exact ret rfl
+  | none => exact declared_kind m cs
+
+/-! ## What a call does to one item -/
+
+/-- A batch method has the shape of what it does to each item. -/
+def ItemOperation (m : descriptor.Method) (op : descriptor.Standard) : Prop :=
+  ∃ a, m.address = some a ∧ a.binding.per_item = true ∧ op = a.operation
+
+theorem item_operation (m : descriptor.Method) :
+    ∃ o, server.item_operation m = .ok o ∧ ∀ op, o = some op ↔ ItemOperation m op := by
+  unfold server.item_operation ItemOperation
+  cases m.address with
+  | none => exact ⟨none,rfl,by simp⟩
   | some a =>
+    cases per : a.binding.per_item with
+    | false => exact ⟨none,by simp [per],by simp [per]⟩
+    | true =>
+      refine ⟨some a.operation,by simp [per],fun op => ⟨fun h => ⟨a,rfl,per,(Option.some.inj h).symm⟩,?_⟩⟩
+      rintro ⟨b,same,_,rfl⟩
+      cases Option.some.inj same
+      rfl
+
+/-- Beside any other method, the item's own permission says what is done. -/
+def ItemKind (m : descriptor.Method) (cs : Checks) : server.ReadKind → Prop :=
+  Pick (∃ op, ItemOperation m op) (fun k => ∃ op, ItemOperation m op ∧ k = Operation op) (DeclaredKind m cs)
+
+theorem item_kind (m : descriptor.Method) (cs : Checks) :
+    Gives Eq (server.item_kind m cs) (ItemKind m cs) := by
+  obtain ⟨o,run,means⟩ := item_operation m
+  unfold server.item_kind ItemKind
+  refine known run ?_
+  cases o with
+  | none => rw [pick_false fun ⟨op,h⟩ => by cases (means op).mpr h]; exact declared_kind m cs
+  | some op =>
+    have own := (means op).mp rfl
+    rw [pick_true ⟨op,own⟩]
     dsimp only
-    cases a.operation <;> exact ret rfl
-  | none =>
-    refine pick (fun _ => ret rfl) (fun _ => ?_)
-    conv => arg 3;rw [pick_or]
-    refine known (Primitives.slice_is_empty_exact _) (pick_iff decide_eq_true_iff
-      (fun _ => ret rfl) (fun ne => ?_))
-    obtain ⟨i,x,call,get,only⟩ := action ne
-    have effect : descriptor.Method.impl.effect m = .ok m.effect := rfl
-    simp only [effect,bind_ok,only,exists_eq_left,call,get]
-    cases m.effect <;> first
-      | (rw [pick_true rfl]; exact ret rfl)
-      | (rw [pick_false (by simp)]; cases x.permission.class <;> exact ret rfl)
+    rw [operation_kind]
+    exact (ret rfl).same fun k => ⟨fun ⟨op',h,e⟩ => by cases (means op').mpr h; exact e,fun e => ⟨op,own,e⟩⟩
 
 #print axioms action
 #print axioms kind
