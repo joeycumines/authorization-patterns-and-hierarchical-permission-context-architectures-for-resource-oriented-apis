@@ -1157,7 +1157,7 @@ theorem tells_lockstep_answers {w w' : World} {pin : server.Pin}
         cases s1 with
         | Ready _ => simp [SameReply] at h0
         | Pending p => exact (hstop1 p rfl).elim
-    | names _ _ => exact (no_names2 _ _ List.mem_cons_self).elim
+    | names _ _ _ _ => exact (no_names2 _ _ List.mem_cons_self).elim
   | @answer p e1 r1 ms1' last1' hsays1 hres1 htail1 ih =>
     cases t2 with
     | over hstop2 =>
@@ -1187,8 +1187,8 @@ theorem tells_lockstep_answers {w w' : World} {pin : server.Pin}
       have hrep2' : ∀ e ∈ Answers ms2', EvidenceRepresentation e := fun e hm =>
         rep2 e (by change e ∈ e2 :: Answers ms2'; exact List.mem_cons_of_mem _ hm)
       exact ih hr htail2 hnn1' hnn2' hlive1' hlive2' hrep1' hrep2'
-    | names _ _ => exact (no_names2 _ _ List.mem_cons_self).elim
-  | names _ _ => exact (no_names1 _ _ List.mem_cons_self).elim
+    | names _ _ _ _ => exact (no_names2 _ _ List.mem_cons_self).elim
+  | names _ _ _ _ => exact (no_names1 _ _ List.mem_cons_self).elim
 
 #print axioms SameReply.ends_as
 #print axioms advances_same_step

@@ -239,10 +239,7 @@ private theorem binds_target_exact (m : descriptor.Method)
   rw [show core.slice.Slice.iter (Vec.deref m.requirements) = .ok ⟨m.requirements.val⟩ from rfl, bind_ok, hrun]
 
 /-- Served reads of `target`: address-only Get or List methods (matching `Method::observes` / `Collision.Observer`). -/
-def ServedReadsExact (cat : descriptor.Catalog) (target : name.Name) (read : List (Str × descriptor.Target)) : Prop :=
-  ∃ r ∈ cat.resources.val, Hierarchy.Domain r.patterns.val (target.segments.val.map NameFields.octets) ∧
-    ∃ m ∈ cat.methods.val, Observer r.resource_type m ∧
-      BindsTarget m target ∧ read = (ReadTests m).val
+abbrev ServedReadsExact := Chain.ServedReads
 
 private theorem observable_reads_inner (ty : Str) (ms : List descriptor.Method)
     (hreg : ∀ m ∈ ms, ∀ r ∈ m.requirements.val, ∀ p ∈ r.binding.patterns.val, SchemaRules.Regular p)
@@ -407,7 +404,7 @@ private theorem observable_reads_exact (cat : descriptor.Catalog)
               · exact .inl (.inr hm)
               · exact .inr ⟨r', hr', hd, hm⟩
   obtain ⟨out, hrun, hmem⟩ := houter cat.resources.val (Vec.new _) (by simpa [Vec.new] using hroom)
-  refine ⟨out, ?_, fun read => (hmem read).trans (by simp [ServedReadsExact, Vec.new])⟩
+  refine ⟨out, ?_, fun read => (hmem read).trans (by simp [ServedReadsExact, Chain.ServedReads, Vec.new])⟩
   unfold server.flow.observable_reads
   simp only [descriptor.Catalog.impl.resources, core.slice.iter.into_iter_eq_ok, bind_ok]
   exact hrun
@@ -530,30 +527,16 @@ private theorem readCheck_iff_dynamic {s : server.Server} {a : server.Authority}
 
 /-! ## Public specifications -/
 
-/-- Exact specification of `Pin::check_served_read` and `ReadCheck::finish`, using `ServedReadsExact`. -/
-def ServedReadSpecExact (pin : server.Pin) (target : name.Name) (sr : server.point.ServedRead) : Prop :=
-  let staticAllows := ∃ read, ServedReadsExact pin.server.store.catalog target read ∧ read ≠ [] ∧
-    ∀ req ∈ read, ReadReqStatic pin.server pin.authority target req .Allowed
-  let staticRefused := ∀ read, ServedReadsExact pin.server.store.catalog target read → read = [] ∨
-    ∃ req ∈ read, ReadReqStatic pin.server pin.authority target req .Refused
-  (sr = .Readable ↔ staticAllows) ∧ (sr = .Hidden ↔ staticRefused) ∧
-    ∀ rc, sr = .NeedsFacts rc →
-      ∀ obsRaw : Made.Raw server.Observation, Made.size (α := server.Observation) obsRaw ≤ Storage.userEnd →
-        ∃ mo, Made.make (α := server.Observation) obsRaw = .ok mo ∧ ∀ obs, mo = some obs →
-          ∃ fr, server.point.ReadCheck.finish rc obs = .ok fr ∧
-            ((obs.revision ≠ pin.authority.revision ∨ obs.name ≠ target) → ∃ st, fr = .Err st ∧ PinFault pin st) ∧
-            (obs.revision = pin.authority.revision ∧ obs.name = target →
-              (fr = .Ok .Readable ∨ fr = .Ok .Hidden) ∧
-              (fr = .Ok .Readable ↔ ∃ facts, obs.row = .Member facts ∧ ∃ read, ServedReadsExact pin.server.store.catalog target read ∧ read ≠ [] ∧
-                ∀ req ∈ read, ReadReqDynamic pin.server pin.authority target facts req))
+/-- Exact specification of `Pin::check_served_read` and `ReadCheck::finish`, using `Chain.ServedReads`. -/
+abbrev ServedReadSpecExact := Chain.ServedReadSpec
 
-/-- **`Pin::check_served_read` and `ReadCheck::finish` satisfy `ServedReadSpecExact`.** -/
+/-- **`Pin::check_served_read` and `ReadCheck::finish` satisfy `Chain.ServedReadSpec`.** -/
 theorem check_served_read_spec (pin : server.Pin) (target : name.Name) (htarget : Canonical target)
     (hreg : ∀ m ∈ pin.server.store.catalog.methods.val, ∀ r ∈ m.requirements.val,
       ∀ p ∈ r.binding.patterns.val, SchemaRules.Regular p)
     (hcatRoom : pin.server.store.catalog.resources.val.length * pin.server.store.catalog.methods.val.length < UScalarTy.Usize.size)
     (hrulesFit : pin.authority.rules.val.length + pin.authority.rules.val.length < UScalarTy.Usize.size) :
-    ∃ sr, server.point.Pin.check_served_read pin target = .ok sr ∧ ServedReadSpecExact pin target sr := by
+    ∃ sr, server.point.Pin.check_served_read pin target = .ok sr ∧ Chain.ServedReadSpec pin target sr := by
   have hrep : Represented target := represented htarget
   obtain ⟨st, hjudge, hrev, hsub, hdom, halerts, hrules, hpreds, herrs⟩ := judge_exact pin.server pin.authority
   obtain ⟨reads, hreads, hreads_iff⟩ := observable_reads_exact pin.server.store.catalog hreg hcatRoom htarget

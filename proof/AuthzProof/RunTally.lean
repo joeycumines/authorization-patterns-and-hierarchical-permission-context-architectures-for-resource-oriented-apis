@@ -416,7 +416,7 @@ theorem tells_answers_consume {w : World} {pin : server.Pin} {first last : Reply
           rep e' (by rw [answers_cons]; exact List.mem_cons_of_mem _ hm)
         obtain ⟨hcons, hdone⟩ := ih hno_names' hlive_r hrep'
         exact ⟨.advanced hresume hcons, hdone⟩
-  | names _ _ =>
+  | names _ _ _ _ =>
     exact (no_names _ _ List.mem_cons_self).elim
 
 /-- Every `World.Tells` run ends at a non-`Pending` reply (`Over last`). -/
@@ -431,7 +431,7 @@ theorem World.Tells.over_last {w : World} {pin : server.Pin} {first last : Reply
       | Ready _ => trivial
       | Pending p => exact (hstop p rfl).elim
   | answer _ _ _ ih => exact ih
-  | names _ _ ih => exact ih
+  | names _ _ _ _ ih => exact ih
 
 /-- A `World.Tells` run either has no `.names` moves at all (single-phase / post-resolution),
     or splits cleanly at its first `.names` move into a phase-1 answer prefix, one `resolve_batch`
@@ -484,7 +484,7 @@ theorem World.Tells.split_first_names {w : World} {pin : server.Pin} {first last
             have hrep' : ∀ e' ∈ Answers ms1, EvidenceRepresentation e' := fun e' hm =>
               rep e' (by rw [answers_cons]; exact List.mem_cons_of_mem _ hm)
             exact .advanced hresume (hcons hlive_r hrep')
-  | @names p rev links r ms' last' hrb htail _ =>
+  | @names p rev links r ms' last' _ _ hrb htail _ =>
     refine .inr ⟨[], ms', p, rev, links, r, rfl, ?_, ?_, hrb, htail, ?_⟩
     · intro _ _ hm; cases hm
     · intro _ hm; cases hm
@@ -545,7 +545,7 @@ theorem says_read {w : World} {p : Pending} {t : Task} {d} {e : Evidence} {out :
   cases e with
   | Row row =>
     simp only [work] at body app1
-    obtain ⟨hpath, hrev, hrow⟩ := body
+    obtain ⟨_, hpath, hrev, hrow⟩ := body
     simp only [AppliesFor, work, Gives.Pick] at app1
     rcases app1 with ⟨_, q, hobs, rfl⟩ | ⟨hbad, _⟩
     · exact ⟨row, q, rfl, hpath, hrev, hrow, hobs, rfl⟩
@@ -610,7 +610,7 @@ theorem says_destination {w : World} {p : Pending} {t : Task} {parent : name.Nam
   cases e with
   | Destination row =>
     simp only [work] at body app1
-    obtain ⟨hfits, hrow⟩ := body
+    obtain ⟨_, hfits, hrow⟩ := body
     simp only [AppliesFor, work] at app1
     exact ⟨row, rfl, hfits, hrow, app1⟩
   | _ => simp [work] at body
@@ -627,7 +627,7 @@ theorem says_batch {w : World} {p : Pending} {t : Task} {e : Evidence} {out : Ap
   cases e with
   | Batch rev failures =>
     simp only [work] at body app1
-    subst body
+    obtain ⟨rfl, _⟩ := body
     simp only [AppliesFor, work, Gives.Pick] at app1
     rcases app1 with ⟨_, hres⟩ | ⟨hbad, _⟩
     · exact ⟨failures, rfl, hres⟩

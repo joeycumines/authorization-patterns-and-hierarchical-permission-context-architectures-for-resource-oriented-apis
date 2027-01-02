@@ -283,6 +283,16 @@ inductive RawMove where
   | batch (revision : Str) (failures : Vec (Std.Usize × server.Status))
   | names (revision : Str) (aliases : Made.Raw (Vec alias.Alias))
 
+def RawMove.size : RawMove → Nat
+  | .row r => 128 + Made.size (α := server.Observation) r
+  | .policy n r _ => 160 + n.bytes.val.length + r.bytes.val.length
+  | .matched r rows => 48 + r.bytes.val.length + Made.size (α := Vec server.Observation) rows
+  | .parents r rows => 48 + r.bytes.val.length + Made.size (α := Vec server.Observation) rows
+  | .items r rows => 48 + r.bytes.val.length + Made.size (α := Vec server.Observation) rows
+  | .destination r => 128 + Made.size (α := server.Observation) r
+  | .batch r fs => 48 + r.bytes.val.length + fs.val.length * 136
+  | .names r links => 48 + r.bytes.val.length + Made.size (α := Vec alias.Alias) links
+
 def RawMove.make : RawMove → Result (Option Move)
   | .row r => do return (← Made.make (α := server.Observation) r).map fun o => .answer (.Row o)
   | .policy n r o => .ok (some (.answer (.Policy n r o)))
@@ -322,16 +332,24 @@ def Talk.run (t : Talk) (pin : server.Pin) (call : request.Call) : Result Reply 
 
 /-! ## What no answer may show (§4.3) -/
 
+/-- Every resource name appearing in a list of aliases was constructed by `Name::from_bytes`. -/
+def WellFormedAliases (xs : List alias.Alias) : Prop :=
+  ∀ a ∈ xs, match a with
+    | .Missing s => AuthzProof.Canonical s
+    | .Resolved s t _ => AuthzProof.Canonical s ∧ AuthzProof.Canonical t
+
 /-- What the store of the host holds at one revision, and what else it decides. -/
 structure World where
   rows : name.Name → server.Presence
   outcome : Str → server.named.PolicyOutcome
+  failures : List (Std.Usize × server.Status)
 
 def World.Present (w : World) (n : name.Name) : Prop := ∃ facts, w.rows n = .Member facts
 
 /-- The rows in the range of a question, each once and as they are. -/
 structure World.Lists (w : World) (revision : Str) (range : name.Name → Prop) (rows : List server.Observation) : Prop where
   true_ : ∀ row ∈ rows, range row.name ∧ row.row = w.rows row.name ∧ row.revision = revision ∧ w.Present row.name
+  canonical : ∀ row ∈ rows, AuthzProof.Canonical row.name
   whole : ∀ n, range n → w.Present n → ∃ row ∈ rows, row.name.path = n.path
   once : (rows.map (·.name.path)).Nodup
 
@@ -339,11 +357,11 @@ structure World.Lists (w : World) (revision : Str) (range : name.Name → Prop) 
 def World.Says (w : World) (p : Pending) (e : Evidence) : Prop :=
   ∃ t, p.tasks.val[p.cursor.val]? = some t ∧
     match t.work, e with
-    | .Read d, .Row row => row.name.path = d.target.path ∧ row.revision = p.revision ∧ row.row = w.rows d.target
+    | .Read d, .Row row => AuthzProof.Canonical row.name ∧ row.name.path = d.target.path ∧ row.revision = p.revision ∧ row.row = w.rows d.target
     | .Resolve _ range, .Matches r rows | .FilterParents _ range, .Parents r rows => r = p.revision ∧ w.Lists r (Hierarchy.Binds range) rows.val
     | .FilterItems _ ranges, .Items r rows => r = p.revision ∧ w.Lists r (fun n => ∃ q ∈ ranges.val, Hierarchy.Binds q n) rows.val
-    | .Destination parent id ranges _, .Destination row => Enforcement.DestinationFits p parent id ranges row ∧ row.row = w.rows row.name
-    | .PartialBatch, .Batch r _ => r = p.revision
+    | .Destination parent id ranges _, .Destination row => AuthzProof.Canonical row.name ∧ Enforcement.DestinationFits p parent id ranges row ∧ row.row = w.rows row.name
+    | .PartialBatch, .Batch r fs => r = p.revision ∧ fs.val = w.failures
     | .HandlerPolicy id, .Policy n r o | .DeploymentPolicy id, .Policy n r o => n = id ∧ r = p.revision ∧ o = w.outcome id
     | _, _ => False
 
@@ -351,7 +369,8 @@ def World.Says (w : World) (p : Pending) (e : Evidence) : Prop :=
 inductive World.Tells (w : World) (pin : server.Pin) : Reply → List Move → Reply → Prop
   | over {r} : (∀ p, r ≠ .Ok (.Pending p)) → Tells w pin r [] r
   | answer {p e r ms last} : w.Says p e → Pending.resume p e = .ok r → Tells w pin r ms last → Tells w pin (.Ok (.Pending p)) (.answer e :: ms) last
-  | names {p revision links r ms last} : server.point.Pin.resolve_batch pin p revision links = .ok r → Tells w pin r ms last →
+  | names {p revision links r ms last} : (∃ t, p.tasks.val[p.cursor.val]? = some t ∧ t.work = .BatchAliases) →
+      revision = p.revision → server.point.Pin.resolve_batch pin p revision links = .ok r → Tells w pin r ms last →
       Tells w pin (.Ok (.Pending p)) (.names revision links :: ms) last
 
 /-- How one request ends. A batch with partial results ends request by request. The status is compared without the notices, which only the
@@ -396,18 +415,21 @@ def Unit_ (m : descriptor.Method) (plan : request.Plan) (item : Option Std.Usize
 def Unshown (pin : server.Pin) (call : request.Call) : Prop :=
   ∀ m, Scan.Lookup (fun m => m.rpc = call.rpc) pin.server.store.catalog.methods.val (some m) → m.disposition = .Requirements →
   ∀ (unknown hidden : Talk) (w : World), unknown.phased = hidden.phased →
-    AliasViews.Swapped unknown.known hidden.known → AliasViews.AsWritten hidden.known →
+    AliasViews.Swapped unknown.aliases.val hidden.aliases.val →
+    AliasViews.Swapped (Names unknown.moves) (Names hidden.moves) →
+    AliasViews.AsWritten hidden.known →
+    WellFormedAliases unknown.known → WellFormedAliases hidden.known →
     ∀ first first' last last', opens pin call unknown.aliases unknown.phased = .ok first → opens pin call hidden.aliases hidden.phased = .ok first' →
       w.Tells pin first unknown.moves last → w.Tells pin first' hidden.moves last' →
       ∀ plan (known : Mappings), known.val = hidden.known → Binder.FullBody Binder.JsonBody pin.server.store.catalog m call known (some plan) →
       ∀ item, Unit_ m plan item → Passes pin.server pin.authority m plan w (Answers hidden.moves) item last' ∨
         ∀ e, EndsAs last' item e → EndsAs last item e
 
-/-- What is known of row `n` gives the caller nothing: no key passes on it that would not pass without it. Nor may the caller learn that it is missing, by
-    its own name or from a question that could find it. -/
+/-- What is known of row `n` gives the caller nothing: no key passes on it (neither unconditionally nor on its facts). Nor may the caller learn
+    that it is missing, by its own name or from a question that could find it. -/
 structure Unseeable (pin : server.Pin) (n : name.Name) (row : server.Presence) : Prop where
-  useless : ∀ key facts, row = .Member facts → Decision.Allows pin.authority.rules.val key n facts pin.server.errors pin.authority.subject pin.authority.revision →
-    Decision.Established pin.authority.rules.val key n
+  no_est : ∀ key, ¬ Decision.Established pin.authority.rules.val key n
+  useless : ∀ key facts, row = .Member facts → ¬ Decision.Allows pin.authority.rules.val key n facts pin.server.errors pin.authority.subject pin.authority.revision
   named : ¬ Enforcement.ReportsMissing pin.server pin.authority.rules.val n
   ranged : ∀ key q, Hierarchy.Binds q n → ¬ Enforcement.DisclosesZero pin.server.store.catalog pin.authority.rules.val (Enforcement.Boundaries pin.server) pin.server.errors key (Enforcement.singleton q)
 
@@ -420,7 +442,10 @@ def Sole (w : World) (plan : request.Plan) (n : name.Name) : Prop :=
     rows alone. Each request passes with the one that has them, or ends the same with both. -/
 def Unlisted (pin : server.Pin) (call : request.Call) : Prop :=
   ∀ m, Scan.Lookup (fun m => m.rpc = call.rpc) pin.server.store.catalog.methods.val (some m) → m.disposition = .Requirements →
-  ∀ (t t' : Talk) (w w' : World), t.phased = t'.phased → t.known = t'.known → w.outcome = w'.outcome →
+  ∀ (t t' : Talk) (w w' : World), t.phased = t'.phased →
+    t.aliases = t'.aliases → Names t.moves = Names t'.moves →
+    WellFormedAliases t.known →
+    w.outcome = w'.outcome → w.failures = w'.failures →
     ∀ first first' last last', opens pin call t.aliases t.phased = .ok first → opens pin call t'.aliases t'.phased = .ok first' →
       w.Tells pin first t.moves last → w'.Tells pin first' t'.moves last' →
       ∀ plan (known : Mappings), known.val = t.known → Binder.FullBody Binder.JsonBody pin.server.store.catalog m call known (some plan) →
@@ -450,10 +475,10 @@ def BindsTarget (m : descriptor.Method) (target : name.Name) : Prop :=
     | .Parent _ | .ParentOf _ => ∃ parent, Enforcement.DirectParent target parent ∧
         BindingDomain r.binding (parent.segments.val.map NameFields.octets)
 
-/-- The unconditional read checks of each Get or List method serving `target`'s resource type. -/
+/-- The unconditional read checks of each address-only Get or List method serving `target`'s resource type. -/
 def ServedReads (cat : descriptor.Catalog) (target : name.Name) (read : List (Str × descriptor.Target)) : Prop :=
   ∃ r ∈ cat.resources.val, Hierarchy.Domain r.patterns.val (target.segments.val.map NameFields.octets) ∧
-    ∃ m ∈ cat.methods.val, (Grants.ReadAs r.resource_type .Get m ∨ Grants.ReadAs r.resource_type .List m) ∧
+    ∃ m ∈ cat.methods.val, Enforcement.Observer r.resource_type m ∧
       BindsTarget m target ∧ read = (Enforcement.ReadTests m).val
 
 /-- Static visibility of one requirement of a served read at `target`, without row facts. -/
@@ -589,18 +614,37 @@ def ClientFinished (c : client.Client) (t : client.Ticket) (d : client.Delivery)
 /-- What is released was permitted, at every point of the talk. -/
 def Permitted (pin : server.Pin) (call : request.Call) (t : Talk) (last : Reply) : Prop :=
   ∀ ready, last = .Ok (.Ready ready) → ∀ m, Scan.Lookup (fun m => m.rpc = call.rpc) pin.server.store.catalog.methods.val (some m) →
-    ∃ known : Mappings, known.val = t.known ∧ Released.Proven pin.server pin.authority call known (Answers t.moves) ready m
+    ∃ (used rest : List Move) (known : Mappings), t.moves = used ++ rest ∧ known.val = t.aliases.val ++ Names used ∧
+      Released.Proven pin.server pin.authority call known (Answers used) ready m
 
-/-- What is found wrong with a request, or missing, is said only to a caller whose permissions were examined. -/
+/-- What is found wrong with a request, or missing, is said only to a caller whose permissions were examined
+    (both for whole-call refusals and for individual failed items of a partial batch). -/
 def Examined (pin : server.Pin) (call : request.Call) (t : Talk) (last : Reply) : Prop :=
-  ∀ status, last = .Err status → Handler.reason status.failure = .InvalidArgument ∨ Handler.reason status.failure = .NotFound ∨ Handler.reason status.failure = .AlreadyExists →
+  (∀ status, last = .Err status → Handler.reason status.failure = .InvalidArgument ∨ Handler.reason status.failure = .NotFound ∨ Handler.reason status.failure = .AlreadyExists →
     ∀ m, Scan.Lookup (fun m => m.rpc = call.rpc) pin.server.store.catalog.methods.val (some m) →
-      ∃ known : Mappings, known.val = t.known ∧ Released.Examined pin.server pin.authority call known (Answers t.moves) m
+      ∃ (used rest : List Move) (known : Mappings), t.moves = used ++ rest ∧ known.val = t.aliases.val ++ Names used ∧
+        Released.Examined pin.server pin.authority call known (Answers used) m) ∧
+  (∀ ready idx status, last = .Ok (.Ready ready) → (idx, status) ∈ ready.failed.val →
+    Handler.reason status.failure = .InvalidArgument ∨ Handler.reason status.failure = .NotFound ∨ Handler.reason status.failure = .AlreadyExists →
+    ∀ m, Scan.Lookup (fun m => m.rpc = call.rpc) pin.server.store.catalog.methods.val (some m) →
+      ∃ (used rest : List Move) (known : Mappings), ∃ msg plan it, t.moves = used ++ rest ∧ known.val = t.aliases.val ++ Names used ∧
+        m.disposition = .Requirements ∧
+        Binder.ReadsBody Binder.JsonBody pin.server.store.catalog.schema m call msg ∧
+        Authorization.Bound pin.server.store.catalog m call known (some plan) ∧
+        plan.items.val[idx.val]? = some it ∧
+        (∀ c ∈ plan.operation.val, Released.Checked pin.server pin.authority m (Answers used) c) ∧
+        ((status = Handler.absent (Grants.Domain pin.server) ∧ Enforcement.Hides plan.operation.val) ∨
+          (∀ c ∈ it.checks.val, Released.Checked pin.server pin.authority m (Answers used) c ∨
+            c.address = .Unbound ∧ Enforcement.Told pin.server pin.authority m plan it) ∧
+          ∀ r ∈ m.requirements.val, (r.binding.per_item = true → ¬ Binder.IsEmptyBatch msg m) →
+            PlanRequires.Requires msg m (.Verified known) r (Released.Checked pin.server pin.authority m (Answers used))
+              (fun j c => j = idx → Released.Checked pin.server pin.authority m (Answers used) c ∨
+                c.address = .Unbound ∧ Enforcement.Told pin.server pin.authority m plan it)))
 
 /-- Every public function that a pin offers answers, whatever it is asked. -/
 structure Usable (pin : server.Pin) : Prop where
   settled : ∀ (call : request.Call) (raw : List RawMove) (phased : Bool) (names : Made.Raw (Vec alias.Alias)),
-    call.rpc.bytes.val.length + call.body.val.length + Made.size (α := Vec alias.Alias) names ≤ Storage.userEnd →
+    call.rpc.bytes.val.length + call.body.val.length + Made.size (α := Vec alias.Alias) names + (raw.map RawMove.size).sum ≤ Storage.userEnd →
     ∃ aliases, Made.make (α := Vec alias.Alias) names = .ok aliases ∧ ∃ moves, raw.mapM RawMove.make = .ok moves ∧
       ∀ links ms, aliases = some links → moves.mapM id = some ms →
         ∃ last, (Talk.mk phased links ms).run pin call = .ok last ∧ Permitted pin call ⟨phased, links, ms⟩ last ∧ Examined pin call ⟨phased, links, ms⟩ last
