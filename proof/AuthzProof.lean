@@ -167,3 +167,4 @@ public import AuthzProof.RuleSites
 public import AuthzProof.ContextExpands
 public import AuthzProof.PhasedBatch
 public import AuthzProof.Chain
+public import AuthzProof.RunTally

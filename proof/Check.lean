@@ -565,6 +565,7 @@ import all AuthzProof.TableOrder
 import all AuthzProof.TableShape
 import all AuthzProof.Visibility
 import all AuthzProof.Chain
+import all AuthzProof.RunTally
 
 /-!
 This command inspects declarations, never evaluates a Rust call. Check types
