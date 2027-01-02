@@ -143,9 +143,9 @@ theorem Threads.rel {turn : α → σ → σ → Prop} {R : σ → σ → Prop} 
 
 theorem threads {α σ : Type}
     (body : core.slice.iter.Iter α × σ → Result (ControlFlow (core.slice.iter.Iter α × σ) σ))
-    (turn : α → σ → σ → Prop) (inv : σ → Prop) (stop : ∀ s, body (⟨[]⟩,s) = .ok (.done s))
-    (next : ∀ s x xs, inv s → Gives (fun c t => c = .cont (⟨xs⟩,t)) (body (⟨x::xs⟩,s)) (turn x s) ∧
-      ∀ t, turn x s t → inv t) (xs : List α) (s : σ) (start : inv s) :
+    (turn : α → σ → σ → Prop) (inv : List α → σ → Prop) (stop : ∀ s, body (⟨[]⟩,s) = .ok (.done s))
+    (next : ∀ s x xs, inv (x::xs) s → Gives (fun c t => c = .cont (⟨xs⟩,t)) (body (⟨x::xs⟩,s)) (turn x s) ∧
+      ∀ t, turn x s t → inv xs t) (xs : List α) (s : σ) (start : inv xs s) :
     Gives Eq (loop body (⟨xs⟩,s)) (Threads turn xs s) := by
   change Gives Eq (iterate body (xs.length + 1) (⟨xs⟩,s)) _
   induction xs generalizing s with

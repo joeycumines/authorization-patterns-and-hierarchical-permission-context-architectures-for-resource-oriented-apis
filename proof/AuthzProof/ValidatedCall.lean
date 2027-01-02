@@ -23,12 +23,12 @@ def Unmarked (p : Pending) : Prop :=
 
 theorem Unmarked.passes {p : Pending} (u : Unmarked p) {st} : ¬ Preflights p (.Err st) := by
   obtain ⟨said, bare, later, missing, partial_, invalid, slots⟩ := u
-  rintro (⟨⟨_, _, e⟩, _⟩ | ⟨_, ⟨⟨_, _, e, _⟩, _⟩ | ⟨_, ⟨_, e⟩ | ⟨_, ⟨⟨⟨_, gone, _⟩, _⟩, _⟩ | ⟨_, h⟩⟩⟩⟩)
+  rintro (⟨⟨_, _, e⟩, _⟩ | ⟨_, ⟨⟨_, _, e, _⟩, _⟩ | ⟨_, ⟨_, e⟩ | ⟨_, ⟨⟨⟨_, _, veiled⟩, _⟩, _⟩ | ⟨_, h⟩⟩⟩⟩)
   · rw [said] at e; cases e
   · rw [later] at e; cases e
   · cases e
-  · rw [said, bare] at gone
-    rcases gone with e | ⟨_, m, _⟩ <;> [cases e; cases m]
+  · rw [said, bare] at veiled
+    rcases veiled with e | ⟨_, m, _⟩ <;> [cases e; cases m]
   unfold Validates at h
   rw [partial_, invalid] at h
   rcases h with ⟨e, _⟩ | ⟨_, ⟨e, _⟩ | ⟨_, ⟨e, _⟩ | ⟨_, h⟩⟩⟩

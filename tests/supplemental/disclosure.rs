@@ -213,7 +213,9 @@ fn expected(
     if lookup == Lookup::Twins {
         return echo(explained.unwrap_or(primary));
     }
-    if lookup.row().is_none() {
+    // "This also holds when a different resource in the request is denied or missing."
+    let beside_hidden = matches!(lookup, Lookup::HiddenAlias(_)) && other.1.is_none();
+    if lookup.row().is_none() || beside_hidden {
         return match explained {
             Some(key) => echo(key),
             None => Reply::Failed(Code::NotFound, String::new(), String::new()),
@@ -1028,7 +1030,11 @@ fn a_batch_does_not_show_by_a_missing_row_that_a_name_led_somewhere() {
         }
         body.extend(int_field(2, u64::from(partial)));
         let pin = server.pin(&caller(), "r1").unwrap();
-        pin.authorize_with_aliases(call(RPC, body).as_call(), &[alias, unknown(GONE)])
+        let call = call(RPC, body);
+        with_rows(
+            pin.authorize_with_aliases(call.as_call(), &[alias, unknown(GONE)]),
+            &[],
+        )
     };
     let whole = |alias, items: &[[&str; 2]]| {
         let status = run(alias, false, items).err().expect("a row is missing");

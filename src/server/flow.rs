@@ -2,7 +2,7 @@
 //! for several checks on one physical row, but each check retains its own
 //! public denial and batch position. No effects escape before the last task.
 
-use super::verdict::{INDEPENDENT, MATCHED, UNDISCLOSED, Verdict};
+use super::verdict::{INDEPENDENT, MATCHED, UNDISCLOSED, UNEXPLAINED, Verdict};
 use super::{
     Authority, Code, Demand, Effect, Method, Obligation, Observation, PolicyOutcome, Presence,
     ReadKind, Server, Status, named,
@@ -154,6 +154,7 @@ pub enum Evidence {
 }
 
 struct Need {
+    // Empty for a row that only has to be there.
     key: String,
     denial: Status,
     item: Option<usize>,
@@ -168,6 +169,21 @@ struct Need {
     role: Role,
 }
 
+impl Need {
+    fn presence(denial: &Status, item: Option<usize>, addressed: bool) -> Self {
+        Self {
+            key: String::new(),
+            denial: denial.clone(),
+            item,
+            group: UNEXPLAINED,
+            order: 0,
+            disclose: false,
+            addressed,
+            role: Role::Subject,
+        }
+    }
+}
+
 /// What a row that fails means for the call (§4.3).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Role {
@@ -179,6 +195,8 @@ enum Role {
     /// An unknown name in place of a hidden one would need this row, so the
     /// row tells only what a refusal says.
     Witness,
+    /// The call fails without this row, whatever its requirements are.
+    Subject,
 }
 
 #[derive(PartialEq, Eq)]
@@ -198,8 +216,6 @@ struct Task {
     release: Release,
     // Each alternative is a complete served read, never just its first key.
     reads: Vec<Vec<(String, Target)>>,
-    // The call fails without this row, whatever its requirements are.
-    required: bool,
 }
 
 impl Task {
@@ -210,7 +226,6 @@ impl Task {
             needs: Vec::new(),
             release: Release::CheckOnly,
             reads: Vec::new(),
-            required: false,
         }
     }
 }
@@ -592,14 +607,19 @@ impl Pending {
             self.observe_requirement(&row, i, absent);
             i += 1;
         }
-        if absent && lacks_operation(&self.tasks[self.cursor]) {
-            self.lack(None, true);
-        }
         Ok(())
     }
 
     fn observe_requirement(&mut self, row: &Observation, i: usize, absent: bool) {
         let need = &self.tasks[self.cursor].needs[i];
+        if need.role == Role::Subject {
+            let (item, addressed) = (need.item, need.addressed);
+            // A refusal stands, whether or not the row exists.
+            if absent && !self.is_refused(item) {
+                self.lack(item, addressed);
+            }
+            return;
+        }
         if passes(self, &need.key, row) {
             return;
         }
@@ -851,6 +871,13 @@ impl Pending {
         }
         if let Some(denial) = self.verdicts[index].refusal() {
             self.statuses[index] = Some(denial.clone());
+        }
+    }
+
+    fn is_refused(&self, item: Option<usize>) -> bool {
+        match item {
+            None => self.verdict.is_refused(),
+            Some(index) => self.verdicts[index].is_refused(),
         }
     }
 
@@ -1480,7 +1507,13 @@ impl Pending {
             self.missing =
                 self.missing || !self.spares() || misses_another(method, &plan.operation);
         }
-        if super::is_batch(method, plan) {
+        let batch = super::is_batch(method, plan);
+        // A batch says what is wrong with it after its items are screened.
+        let wrong = self.invalid && !batch;
+        if !self.missing && (absent || wrong || hides(&plan.operation)) {
+            self.request_named_by_operation(&server.store.catalog, method, plan);
+        }
+        if batch {
             if self.batch.is_some() {
                 let denial = super::batch_denial(&self.domain, plan, &method.primary_key());
                 self.tasks.push(Task::new(Obligation::BatchAliases, denial));
@@ -1831,23 +1864,6 @@ impl Pending {
         )
     }
 
-    /// What a batch is about as a whole has to exist, as for a singular method
-    /// (§4.3). The parent of what its items create is the handler's to find, as
-    /// it is for a Create.
-    fn request_operation(&mut self, method: &Method, plan: &Plan) {
-        if plan.operation.is_empty()
-            || self.kind == ReadKind::List
-            || method.is_standard(Standard::BatchCreate)
-        {
-            return;
-        }
-        let action = &plan.operation[super::action_check(&plan.operation)];
-        if let Address::Concrete(name) = &action.address {
-            let primary = primary_denial(&self.domain, method, &plan.operation);
-            self.request_membership(method, name, action, &primary);
-        }
-    }
-
     /// What the call acts on has to exist, unless the call can create it.
     fn request_membership(
         &mut self,
@@ -1856,15 +1872,87 @@ impl Pending {
         action: &Check,
         primary: &Status,
     ) {
-        if !name.is_root() && !creates_named(method, action) {
-            self.request_row(name, primary, !self.upsert(None));
+        if name.is_root() || creates_named(method, action) {
+            return;
+        }
+        if self.upsert(None) {
+            self.row_index(name, primary);
+        } else {
+            self.request_presence(name, primary, None, true);
         }
     }
 
-    fn request_row(&mut self, name: &Name, denial: &Status, required: bool) {
+    fn request_presence(
+        &mut self,
+        name: &Name,
+        denial: &Status,
+        item: Option<usize>,
+        addressed: bool,
+    ) {
         let index = self.row_index(name, denial);
-        if required {
-            self.tasks[index].required = true;
+        let need = Need::presence(denial, item, addressed);
+        self.tasks[index].needs.push(need);
+    }
+
+    fn request_named_by_operation(&mut self, catalog: &Catalog, method: &Method, plan: &Plan) {
+        let denial = primary_denial(&self.domain, method, &plan.operation);
+        let address = if plan.hidden { &None } else { &plan.target };
+        let (checks, upserts) = (&plan.operation, self.upsert(None));
+        self.request_named(catalog, method, address, checks, upserts, &denial, None);
+    }
+
+    fn request_named_by_item(
+        &mut self,
+        catalog: &Catalog,
+        method: &Method,
+        plan: &Plan,
+        index: usize,
+        denial: &Status,
+    ) {
+        let item = &plan.items[index];
+        let address = if item.hidden { &None } else { &item.address };
+        let (checks, upserts) = (&item.checks, item_upserts(plan, index));
+        self.request_named(
+            catalog,
+            method,
+            address,
+            checks,
+            upserts,
+            denial,
+            Some(index),
+        );
+    }
+
+    /// Ask for every row that has to be there for a request or one of its items.
+    /// Its permissions can be on other names than the one that it acts on. What
+    /// it creates need not exist, and what is hidden may not be reported.
+    fn request_named(
+        &mut self,
+        catalog: &Catalog,
+        method: &Method,
+        address: &Option<Address>,
+        checks: &[Check],
+        upserts: bool,
+        denial: &Status,
+        item: Option<usize>,
+    ) {
+        if !upserts
+            && let Some(Address::Concrete(name)) = address
+            && is_represented(catalog, name)
+        {
+            self.request_presence(name, denial, item, true);
+        }
+        for check in checks {
+            let addressed = addressed_field(method, check) && check.target.is_resource();
+            if let Address::Concrete(name) = &check.address
+                && check.hidden.is_none()
+                && !creates_target(check)
+                && !(upserts && addressed)
+                && is_represented(catalog, name)
+            {
+                let denial = super::check_denial(&self.domain, check);
+                self.request_presence(name, &denial, item, addressed);
+            }
         }
     }
 
@@ -2065,7 +2153,7 @@ impl Pending {
                 && super::may_report_unbindable(&region, blank, &auth.rules, server.boundaries())
             {
                 self.invalid = true;
-                self.request_operation(method, plan);
+                self.request_named_by_operation(server.store.catalog(), method, plan);
                 if !self.partial {
                     self.request_parent(server, plan, &denial);
                 }
@@ -2112,7 +2200,7 @@ impl Pending {
             return true;
         }
         for status in self.statuses.iter() {
-            if matches!(status, Some(status) if status.code() == Code::InvalidArgument) {
+            if is_invalid(status) {
                 return true;
             }
         }
@@ -2121,7 +2209,10 @@ impl Pending {
 
     /// Ask for what has to exist, as far as the answer depends on it. That a
     /// resource is missing comes before whatever else is wrong with an atomic
-    /// batch (§4.3). If nothing else is, its handler finds out.
+    /// batch, with the operation of a partial one, or with an item of that, which
+    /// has an answer of its own.
+    /// If nothing else is, the handler finds out, unless the answer must not
+    /// show that a name led to what the caller may not see (§4.3).
     fn request_resources(
         &mut self,
         server: &Server,
@@ -2134,44 +2225,19 @@ impl Pending {
         if self.lacks_resource() {
             return;
         }
-        if self.partial {
-            self.request_operation(method, plan);
-            return;
-        }
-        if self.is_wrong() {
-            self.request_operation(method, plan);
-            self.request_items(server, auth, method, plan, region, denial);
-        }
-    }
-
-    /// Every item is allowed here, or its requirements wait for its row in any
-    /// case.
-    fn request_items(
-        &mut self,
-        server: &Server,
-        auth: &Authority,
-        method: &Method,
-        plan: &Plan,
-        region: &Option<Pattern>,
-        denial: &Status,
-    ) {
         let catalog = server.store.catalog();
-        let mut is_open = true;
+        let whole = !self.partial && (self.is_wrong() || veils_any(plan));
+        if self.partial || whole {
+            self.request_named_by_operation(catalog, method, plan);
+        }
         let mut index = 0;
         while index < plan.items.len() {
-            let item = &plan.items[index];
-            is_open = is_open
-                && super::may_report_unbindable(region, item, &auth.rules, server.boundaries());
-            if let Some(name) = super::item_target(item)
-                && !item_creates(method, item)
-                && !item_upserts(plan, index)
-                && !item.allow_missing
-            {
-                self.request_resource(catalog, &name, denial);
+            if whole || is_veiled(&plan.items[index]) || is_invalid(&self.statuses[index]) {
+                self.request_named_by_item(catalog, method, plan, index, denial);
             }
             index += 1;
         }
-        if is_open {
+        if whole && holds_throughout(server, auth, plan, region) {
             self.request_parent(server, plan, denial);
         }
     }
@@ -2182,19 +2248,9 @@ impl Pending {
         if let Some(parent) = &plan.parent
             && parent.hidden.is_none()
             && let Address::Concrete(name) = &parent.address
+            && is_represented(server.store.catalog(), name)
         {
-            self.request_resource(server.store.catalog(), name, denial);
-        }
-    }
-
-    /// A parent need not be a resource of this API (§3.4), and then nobody
-    /// could say whether it exists.
-    fn request_resource(&mut self, catalog: &Catalog, name: &Name, denial: &Status) {
-        for resource in catalog.resources() {
-            if in_domain(resource.patterns(), name) {
-                self.request_row(name, denial, true);
-                return;
-            }
+            self.request_presence(name, denial, None, true);
         }
     }
 
@@ -2411,16 +2467,15 @@ impl Pending {
     /// Whether one request of an atomic batch lacks its row while another uses
     /// a concealed name. The batch has one answer for them all.
     fn conceals_absence(&self) -> bool {
-        if self.partial {
+        if self.partial || !self.lacks_resource() {
             return false;
         }
-        let mut absent = self.verdict.is_absent();
-        let mut concealed = self.verdict.is_concealed();
         for verdict in self.verdicts.iter() {
-            absent = absent || verdict.is_absent() && !verdict.spares();
-            concealed = concealed || verdict.is_concealed();
+            if verdict.is_concealed() {
+                return true;
+            }
         }
-        absent && concealed
+        self.verdict.is_concealed()
     }
 
     /// A missing resource is reported before anything that is wrong with the
@@ -2491,6 +2546,58 @@ fn named_role(check: &Check) -> Role {
     } else {
         Role::Known
     }
+}
+
+/// Whether a check is on a name that led to what the caller may not see.
+fn hides(checks: &[Check]) -> bool {
+    for check in checks {
+        if check.hidden.is_some() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether an item names what the caller may not see, or what does not exist
+/// and need not. Its answer may not show which.
+fn is_veiled(item: &crate::request::Item) -> bool {
+    hides(&item.checks) || (item.allow_missing && names_nothing(&item.address, &item.checks))
+}
+
+fn veils_any(plan: &Plan) -> bool {
+    for item in plan.items.iter() {
+        if is_veiled(item) {
+            return true;
+        }
+    }
+    hides(&plan.operation)
+}
+
+/// Whether the caller holds every key that the items need throughout the region
+/// of the batch.
+fn holds_throughout(
+    server: &Server,
+    auth: &Authority,
+    plan: &Plan,
+    region: &Option<Pattern>,
+) -> bool {
+    for item in plan.items.iter() {
+        if !super::may_report_unbindable(region, item, &auth.rules, server.boundaries()) {
+            return false;
+        }
+    }
+    true
+}
+
+/// A parent need not be a resource of this API (§3.4), and then nobody could say
+/// whether it exists.
+fn is_represented(catalog: &Catalog, name: &Name) -> bool {
+    for resource in catalog.resources() {
+        if in_domain(resource.patterns(), name) {
+            return true;
+        }
+    }
+    false
 }
 
 fn is_place(place: &Option<Name>, name: &Name) -> bool {
@@ -2567,18 +2674,6 @@ fn serves_operation(task: &Task) -> bool {
         }
     }
     false
-}
-
-/// Whether the absence of this row is one that only the operation itself can
-/// report. A requirement of the operation that waits for the row reports it, or
-/// keeps it. A witness does neither.
-fn lacks_operation(task: &Task) -> bool {
-    for need in task.needs.iter() {
-        if need.item.is_none() && need.role != Role::Witness {
-            return false;
-        }
-    }
-    task.required
 }
 
 /// Whether a denial found here could be the one to report.
@@ -2696,6 +2791,10 @@ fn needs_screening(status: &Option<Status>) -> bool {
     }
 }
 
+fn is_invalid(status: &Option<Status>) -> bool {
+    matches!(status, Some(s) if s.code() == Code::InvalidArgument)
+}
+
 fn is_denial(status: &Option<Status>) -> bool {
     matches!(status,Some(s) if s.code() == Code::PermissionDenied)
 }
@@ -2709,13 +2808,6 @@ fn item_effect(method: &Method, item: &crate::request::Item) -> Effect {
         Some(name) => effect(super::item_kind(method, &item.checks), &name),
         None => Effect::NoChange,
     }
-}
-
-/// Whether the item creates what it names, which then need not exist.
-fn item_creates(method: &Method, item: &crate::request::Item) -> bool {
-    super::item_operation(method).is_none()
-        && !item.checks.is_empty()
-        && creates_target(&item.checks[super::action_check(&item.checks)])
 }
 
 /// Whether the item creates the resource that it updates if it is missing.

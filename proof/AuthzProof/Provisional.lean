@@ -118,72 +118,89 @@ theorem creates_named (m : descriptor.Method) (act : request.Check) :
     exact ⟨b,by simpa [core.option.Option.is_some] using run,by simp [iff,Shaped,addr]⟩
   | none => simpa only [core.option.Option.is_some,Option.isSome_none,Bool.false_eq_true,ite_false] using creates_target act
 
-/-- The call fails without the row that task `i` reads. -/
-def Needed (p : Pending) (i : Std.Usize) (q : Pending) : Prop :=
-  ∃ t, p.tasks.val[i.val]? = some t ∧ q = {p with tasks := p.tasks.set i {t with required := true}}
+/-- The unit fails if the row is missing, whatever its requirements are. Its absence never explains a refusal. -/
+def PresenceNeed (diag : server.Status) (item : Option Std.Usize) (addressed : Bool) : Need :=
+  ⟨Str.ofBytes [], diag, item, server.verdict.UNEXPLAINED, FirstSlot, false, addressed, .Subject⟩
 
-/-- The row is read, if it is not already. -/
-def RequestsRow (p : Pending) (n : name.Name) (diag : server.Status) (needed : Prop) (q : Pending) : Prop :=
-  ∃ out, Placement p n diag out ∧ Pick needed (Needed out.2 out.1) (· = out.2) q
+theorem presence_need (diag : server.Status) (item : Option Std.Usize) (addressed : Bool) :
+    Need.presence diag item addressed = .ok (PresenceNeed diag item addressed) := by
+  have empty : alloc.string.String.new = .ok (Str.ofBytes []) := rfl
+  simp only [Need.presence, empty, Handler.statusClone, bind_ok]; rfl
 
-theorem request_row (p : Pending) (n : name.Name) (diag : server.Status) {required : Bool} {needed : Prop} (means : required = true ↔ needed)
-    (room : p.tasks.val.length+1 < UScalarTy.Usize.size) (opened : Opened p) :
-    Gives Eq (Pending.request_row p n diag required) (RequestsRow p n diag needed) := by
-  unfold Pending.request_row RequestsRow
-  refine bind_fact (row_index p n diag room opened) ?_
+/-- The row is read, beside what else waits for it, and has to be there. -/
+def RequestsPresence (p : Pending) (n : name.Name) (diag : server.Status) (item : Option Std.Usize) (addressed : Bool)
+    (q : Pending) : Prop :=
+  ∃ placed, Placement p n diag placed ∧ ∃ t, placed.2.tasks.val[placed.1.val]? = some t ∧
+    ∃ needs : Slice Need, needs.val = t.needs.val ++ [PresenceNeed diag item addressed] ∧
+      q = {placed.2 with tasks := placed.2.tasks.set placed.1 {t with needs}}
+
+section
+variable {a : server.Authority} {slots cost : Nat} {p : Pending}
+
+theorem request_presence (n : name.Name) (diag : server.Status) (item : Option Std.Usize) (addressed : Bool)
+    (queue : Queue a slots cost p.tasks) (room : cost+1 < UScalarTy.Usize.size) (opened : Opened p) :
+    Gives Eq (Pending.request_presence p n diag item addressed) (RequestsPresence p n diag item addressed) := by
+  have space : p.tasks.val.length+1 < UScalarTy.Usize.size := by have := queue.size; omega
+  unfold Pending.request_presence RequestsPresence
+  refine bind_fact (row_index p n diag space opened) ?_
   rintro ⟨i,q⟩ place
-  refine pick_iff means (fun _ => ?_) (fun _ => ret rfl)
   obtain ⟨t,_,at_,_⟩ := place.read
-  have lt := (List.getElem?_eq_some_iff.mp at_).1
-  have here : t = q.tasks.val[i.val] := (Option.some.inj ((List.getElem?_eq_getElem lt).symm.trans at_)).symm
-  simp only [alloc.vec.Vec.index_mut_usize_eq,alloc.vec.Vec.deref_eq,Slice.index_mut_usize_of_lt _ _ lt,bind_ok,← here]
-  exact (ret rfl).same fun out => by simp [Needed,at_]
+  obtain ⟨lt,here⟩ := List.getElem?_eq_some_iff.mp at_
+  have size := (queue.row place).2.1 t (List.mem_of_getElem? at_)
+  simp only [presence_need,alloc.vec.Vec.index_mut_usize_eq,alloc.vec.Vec.deref_eq,Slice.index_mut_usize_of_lt _ _ lt,bind_ok,
+    here,at_,Option.some.injEq,exists_eq_left']
+  exact bind_fact (append_result _ _ (by omega)) (fun _ _ => ret rfl)
+
+theorem RequestsPresence.keeps {n diag item addressed q} (h : RequestsPresence p n diag item addressed q)
+    (queue : Queue a slots cost p.tasks) (slot : InSlot slots item) : Added a slots (cost+1) p q := by
+  obtain ⟨placed,place,t,at_,needs,add,rfl⟩ := h
+  obtain ⟨prior,bound,same⟩ := queue.row place
+  have mem := List.mem_of_getElem? at_
+  have old := prior.all t mem
+  refine ⟨⟨by simpa using prior.size,fun u h => ?_⟩,?_,by simpa using place.grows⟩
+  · change u ∈ (placed.2.tasks.set placed.1 _).val at h
+    rw [Slice.set_val] at h
+    rcases List.mem_or_eq_of_mem_set h with before | rfl
+    · exact prior.all u before
+    refine ⟨⟨fun x hx => ?_,old.valid.destination,old.valid.named⟩,?_,old.demand⟩
+    · change x ∈ needs.val at hx
+      rw [add] at hx
+      rcases List.mem_append.mp hx with before | last
+      · exact old.valid.needs x before
+      · cases List.mem_singleton.mp last;exact slot
+    · change needs.val.length ≤ cost+1
+      rw [add,List.length_append,List.length_singleton]
+      exact Nat.succ_le_succ (bound t mem)
+  · exact congrArg (fun r : Pending => {r with tasks := placed.2.tasks.set placed.1 {t with needs}}) same
 
 /-- What the call acts on has to exist, unless the call creates it. If the call only may create it, the row still decides between
     a refusal and a missing resource. -/
 def Membership (p : Pending) (m : descriptor.Method) (n : name.Name) (act : request.Check)
     (diag : server.Status) :=
-  Pick (n.segments.val = [] ∨ CreatesNamed m act) (· = p) (RequestsRow p n diag (¬ Upserts p none))
+  Pick (n.segments.val = [] ∨ CreatesNamed m act) (· = p)
+    (Pick (Upserts p none) (fun q => ∃ i, Placement p n diag (i,q)) (RequestsPresence p n diag none true))
 
-theorem membership (p : Pending) (m : descriptor.Method) (n : name.Name) (act : request.Check)
-    (diag : server.Status)
-    (room : p.tasks.val.length+1 < UScalarTy.Usize.size) (opened : Opened p) :
+theorem membership (m : descriptor.Method) (n : name.Name) (act : request.Check) (diag : server.Status)
+    (queue : Queue a slots cost p.tasks) (room : cost+1 < UScalarTy.Usize.size) (opened : Opened p) :
     Gives Eq (Pending.request_membership p m n act diag) (Membership p m n act diag) := by
   obtain ⟨b,run,iff⟩ := creates_named m act
+  have space : p.tasks.val.length+1 < UScalarTy.Usize.size := by have := queue.size; omega
   unfold Pending.request_membership Membership
   rw [pick_or]
   refine known (empty n.segments) (pick_iff decide_eq_true_iff (fun _ => ret rfl) (fun _ => ?_))
   refine known run (pick_iff iff (fun _ => ret rfl) (fun _ => ?_))
   obtain ⟨u,upsert,means⟩ := upserts p none
-  exact known upsert (request_row p n diag (by simp [← means]) room opened)
+  refine known upsert (pick_iff means (fun _ => ?_) (fun _ => request_presence n diag none true queue room opened))
+  exact (bind_fact (row_index p n diag space opened) (fun _ _ => ret rfl)).same fun q => by simp
 
-theorem Needed.queue {a slots cost p i q} (h : Needed p i q) (all : Queue a slots cost p.tasks) : Queue a slots cost q.tasks := by
-  obtain ⟨t,at_,rfl⟩ := h
-  refine ⟨by simpa using all.size,fun u mem => ?_⟩
-  change u ∈ (p.tasks.set i _).val at mem
-  rw [Slice.set_val] at mem
-  rcases List.mem_or_eq_of_mem_set mem with old | rfl
-  · exact all.all u old
-  · obtain ⟨⟨needs,places,named⟩,count,demand⟩ := all.all t (List.mem_of_getElem? at_)
-    exact ⟨⟨needs,places,named⟩,count,demand⟩
-
-theorem RequestsRow.keeps {a slots cost p n diag needed state} (h : RequestsRow p n diag needed state)
+theorem Membership.keeps {m n act diag state} (h : Membership p m n act diag state)
     (q : Queue a slots cost p.tasks) : Added a slots (cost+1) p state := by
-  obtain ⟨⟨i,next⟩,place,h⟩ := h
-  obtain ⟨queue,_,same⟩ := q.row place
-  have more := place.grows
-  dsimp only at queue same h more
-  rcases h with ⟨_,h⟩ | ⟨_,rfl⟩
-  · refine ⟨h.queue queue,?_,?_⟩ <;> obtain ⟨t,_,rfl⟩ := h
-    · exact congrArg (fun r : Pending => {r with tasks := next.tasks.set i {t with required := true}}) same
-    · simpa using more
-  · exact ⟨queue,same,more⟩
-
-theorem Membership.keeps {a slots cost p m n act diag state} (h : Membership p m n act diag state)
-    (q : Queue a slots cost p.tasks) : Added a slots (cost+1) p state := by
-  rcases h with ⟨_,rfl⟩ | ⟨_,h⟩
+  rcases h with ⟨_,rfl⟩ | ⟨_,⟨_,i,place⟩ | ⟨_,h⟩⟩
   · exact .refl (q.more (Nat.le_refl _) (Nat.le_succ _))
-  · exact h.keeps q
+  · obtain ⟨queue,_,same⟩ := q.row place
+    exact ⟨queue,same,place.grows⟩
+  · exact h.keeps q nofun
+end
 
 def ConcreteParents (c : request.Check) : Option (Slice name.Name) :=
   match c.target, c.address with

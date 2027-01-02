@@ -282,6 +282,12 @@ func (in *Interpretation) resource(resourceType string) *Resource {
 	return in.Resources[i]
 }
 
+// declares reports whether the API has resources with names like this one. The
+// parent of a resource need not be one.
+func (in *Interpretation) declares(name Name) bool {
+	return slices.ContainsFunc(in.Resources, func(r *Resource) bool { return anyMatches(r.Patterns, name) })
+}
+
 // isResource reports whether name is a resource, or the parent of one that
 // the API does not declare.
 func (in *Interpretation) isResource(name Name) bool {

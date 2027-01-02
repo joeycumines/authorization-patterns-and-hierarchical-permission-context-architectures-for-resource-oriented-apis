@@ -29,7 +29,7 @@ structure TaskSlots (n : Nat) (task : server.flow.Task) : Prop where
 
 /-- What one call can hold in memory: its alerts, and the reads it waits for. -/
 def AlertMax := Storage.userEnd + Storage.userEnd
-def TaskMax := Storage.userEnd + Storage.userEnd + Storage.userEnd
+def TaskMax := 5 * Storage.userEnd
 
 theorem call_room : TaskMax + AlertMax + 1 < UScalarTy.Usize.size := by decide
 

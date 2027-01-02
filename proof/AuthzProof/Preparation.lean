@@ -71,14 +71,17 @@ def Prepare (s : server.Server) (a : server.Authority) (m : descriptor.Method)
       (ScreenAndRun s a m plan (Outer s a k invalid allow)) out
 
 /-- The work that the operation's own checks can add. -/
-def OuterWork (plan : request.Plan) := 2*plan.operation.val.length
+def CheckWork (plan : request.Plan) := 2*plan.operation.val.length
+
+/-- The same, with the rows that have to be there for the operation. -/
+def OuterWork (plan : request.Plan) := CheckWork plan + (plan.operation.val.length+1)
 
 theorem PreparedInputs.room {a m plan} (h : PreparedInputs a m plan) :
     OuterWork plan + 2 ≤ TaskMax ∧ OuterWork plan + BatchSetup.Work plan ≤ TaskMax := by
   have live := h.live
-  have cap : 3 ≤ Storage.userEnd := by decide
+  have cap : 4 ≤ Storage.userEnd := by decide
   unfold PlanResident at live
-  unfold BatchSetup.Work OuterWork TaskMax
+  unfold BatchSetup.Work RowWork OuterWork CheckWork TaskMax
   omega
 
 theorem PreparedInputs.batch {a m plan} (h : PreparedInputs a m plan)
@@ -110,12 +113,14 @@ theorem Follow.accepted {run next step} (h : Follow run next (.Ok step)) :
   · exact ⟨q,prior,branch⟩
   cases branch
 
-theorem Aim.framed {s a m plan p q} (h : Aim s a m plan p (.Ok (),q)) (base : BeforeEffects a (OuterWork plan) p)
+theorem Aim.framed {s a m plan p q} (h : Aim s a m plan p (.Ok (),q)) (base : BeforeEffects a (CheckWork plan) p)
     (inputs : PreparedInputs a m plan) : Framed q := by
   have small : OuterWork plan ≤ TaskMax := by have := inputs.room.1;omega
-  rcases h with ⟨_,_,_,_,built,eq⟩ | ⟨_,⟨_,_,_,eq⟩ | ⟨_,one⟩⟩
-  · cases eq;exact built.framed (inputs.batch (base.told _))
-  · cases eq;exact base.miss small _
+  obtain ⟨r,survey,h⟩ := h
+  have base : BeforeEffects a (OuterWork plan) r := survey.before base
+  rcases h with ⟨_,_,built,eq⟩ | ⟨_,⟨_,eq⟩ | ⟨_,one⟩⟩
+  · cases eq;exact built.framed (inputs.batch base)
+  · cases eq;exact base.sole small _
   · exact one.framed base inputs.room.1 inputs.operation inputs.target
 
 theorem Prepare.resumable {s a m plan next} (h : Prepare s a m plan (.Ok (.Pending next)))

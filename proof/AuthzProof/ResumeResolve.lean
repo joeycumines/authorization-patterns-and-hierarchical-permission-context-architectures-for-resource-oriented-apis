@@ -106,7 +106,7 @@ theorem explain_shared {p : Pending} {item} (at_ : Placed p item) (n : name.Name
 theorem explain_rows {p : Pending} {item} (at_ : Placed p item) (rows : Slice server.Observation) :
     Gives Eq (Pending.resolve_loop ⟨rows.val⟩ p item)
       (Threads (fun r => ExplainsShared item r.name) rows.val p) :=
-  threads (fun x => Pending.resolve_loop.body item x.1 x.2) (fun r => ExplainsShared item r.name) (Placed · item)
+  threads (fun x => Pending.resolve_loop.body item x.1 x.2) (fun r => ExplainsShared item r.name) (fun _ q => Placed q item)
     (fun _ => rfl)
     (fun q r rest h => by
       obtain ⟨out, _, call, rfl, spec⟩ := explain_shared h r.name

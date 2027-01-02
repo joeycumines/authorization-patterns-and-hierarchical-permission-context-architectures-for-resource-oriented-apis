@@ -93,16 +93,20 @@ def independent : Std.U8 := ⟨1,by decide⟩
 def matched : Std.U8 := ⟨2,by decide⟩
 def undecided : Verdict := { spares := false, refused := false, absent := false, concealed := false, first := none }
 def cause (group : Std.U8) (order : Std.Usize) (denial : server.Status) : Option Cause := some ⟨group,order,denial⟩
-/-- What is left to do, with nothing required of a row. -/
+/-- What is left to do, with nothing asked of a row. -/
 def job (work : server.Obligation) (denial : server.Status) (release : Release := .CheckOnly) : Task :=
-  { work, denial, needs := ⟨[],by decide⟩, release, reads := ⟨[],by decide⟩, required := false }
-/-- What the call acts on has to exist, whatever else is asked of its row. -/
+  { work, denial, needs := ⟨[],by decide⟩, release, reads := ⟨[],by decide⟩ }
+/-- The row has to be there, whatever else is asked of it. -/
+def present (denial : server.Status) : Need :=
+  { key := Str.ofBytes [], denial, item := none, group := ⟨3,by decide⟩, order := ⟨0,by decide⟩, disclose := false,
+    addressed := true, role := .Subject }
+/-- What the call acts on has to exist. -/
 def task (n : name.Name) (diagnostic : server.Status) (key : Str) (visible : Bool)
     (order : Std.Usize) (addressed : Bool) : Task :=
   { job (.Read (demand n)) diagnostic with
-    required := addressed
-    needs := ⟨[{ key, denial := diagnostic, item := none, group := if addressed then matched else independent, order,
-                 disclose := visible, addressed, role := .Known }],by change 1 < UScalarTy.Usize.size; decide⟩ }
+    needs := ⟨{ key, denial := diagnostic, item := none, group := if addressed then matched else independent, order,
+                disclose := visible, addressed, role := .Known } :: if addressed then [present diagnostic] else [],
+      by cases addressed <;> simp only [Bool.false_eq_true, ite_false, ite_true, List.length_cons, List.length_nil] <;> decide⟩ }
 /-- Without a List permission the caller may not learn that the addressed row is absent, which is known at once. -/
 def requestRows (rules : Slice policy.Rule) (visible : Bool) : Pending := {
   revision, subject, domain := service, alerts := ⟨[],by decide⟩, rules, predicates := ⟨[predicateName],by decide⟩

@@ -45,8 +45,10 @@ type item struct {
 	// place is what a standard batch says that the item is about.
 	place place
 	// named reports whether the method is a standard batch with such places.
-	named   bool
-	upsert  bool
+	named  bool
+	upsert bool
+	// spares: a missing resource is no failure.
+	spares  bool
 	invalid bool
 }
 
@@ -294,6 +296,11 @@ func (b *binder) bindItems() {
 		if shape == nil {
 			continue
 		}
+		if shape.Operation == OpBatchDelete {
+			// Names without a request of their own have only the batch's flag.
+			shared := entry == nil || b.isHoisted(batch.Items, "allow_missing")
+			item.spares = flagAt(entry, "allow_missing") || shared && flagAt(b.message, "allow_missing")
+		}
 		creates := shape.Operation == OpBatchCreate
 		if b.parent != nil && !b.parent.place.holds(item, creates) ||
 			creates && !b.in.canCreate(shape.Resource, item.place, item.id) {
@@ -377,7 +384,7 @@ func (b *binder) bindTarget() {
 			b.id = textAt(b.message, shape.IDField)
 			b.invalid = b.invalid || !b.in.canCreate(shape.Resource, b.place, b.id)
 		}
-	case OpUpdate, OpDelete:
+	case OpDelete:
 		b.spares = flagAt(b.message, "allow_missing")
 	}
 }

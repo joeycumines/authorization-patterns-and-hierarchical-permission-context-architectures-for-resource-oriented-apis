@@ -1062,7 +1062,7 @@ fn item_unbound(item: &request::Item) -> bool {
 }
 
 /// The status of one item, in the order of §4.3: authorization of what it
-/// binds, then whether it binds at all, then its validity.
+/// binds, then whether a name of it leads nowhere, then its validity.
 fn item_status(
     server: &Server,
     method: &Method,
@@ -1075,10 +1075,9 @@ fn item_status(
     if let Some(status) = first_static_denial(server, method, &item.checks, caller, domain, true) {
         return Some(status);
     }
-    if item_unbound(item) {
-        if may_report_unbindable(region, item, &caller.rules, server.boundaries()) {
-            return Some(Status::invalid_argument(domain));
-        }
+    if item_unbound(item)
+        && !may_report_unbindable(region, item, &caller.rules, server.boundaries())
+    {
         for check in item.checks.iter() {
             if matches!(check.address, Address::Unbound) {
                 return Some(check_denial(domain, check));
@@ -1089,7 +1088,7 @@ fn item_status(
     if item_missing(method, item) {
         return Some(Status::not_found(domain));
     }
-    if item.invalid {
+    if item.invalid || item_unbound(item) {
         return Some(Status::invalid_argument(domain));
     }
     None

@@ -65,13 +65,14 @@ impl Draw {
     }
 }
 
-const RPCS: [&str; 6] = [
+const RPCS: [&str; 7] = [
     "ActOnWidgets",
     "GetWidget",
     "DeleteWidget",
     "RunWidgets",
     "UpdateWidget",
     "BatchUpdateWidgets",
+    "BatchDeleteWidgets",
 ];
 const KEYS: [&str; 4] = ["use", "enter", "copy", "move"];
 
@@ -79,21 +80,35 @@ fn named(field: &str, number: u64) -> Vec<u8> {
     field_def(field, number, 9, &[rec(8, &resource_reference(TYPE))])
 }
 
+/// A permission that a method declares: on which of its names, whether on the
+/// parent of that, and its access class.
+#[derive(Clone, Copy)]
+struct Need {
+    field: usize,
+    parent: bool,
+    class: u64,
+}
+
+const fn need(field: usize, parent: bool, class: u64) -> Need {
+    Need {
+        field,
+        parent,
+        class,
+    }
+}
+
 /// Up to four permissions on three names, or on the names of the items.
-fn requested(draw: &mut Draw, rpc: &str) -> (Vec<u8>, usize) {
+fn requested(draw: &mut Draw, rpc: &str) -> (Vec<u8>, Vec<Need>) {
     let fields = if rpc == "RunWidgets" {
         ["runs[].name", "runs[].other", "third"]
     } else {
         ["name", "other", "third"]
     };
     let count = 1 + draw.below(KEYS.len());
-    let mut declared = Vec::new();
+    let (mut declared, mut needs) = (Vec::new(), Vec::new());
     for (i, key) in KEYS[..count].iter().enumerate() {
-        let field = if i == 0 {
-            fields[0]
-        } else {
-            draw.pick(&fields)
-        };
+        let index = if i == 0 { 0 } else { draw.below(fields.len()) };
+        let field = fields[index];
         let parent = draw.one_in(3);
         let mut extra = Vec::new();
         if parent {
@@ -108,8 +123,13 @@ fn requested(draw: &mut Draw, rpc: &str) -> (Vec<u8>, usize) {
             extra.push(str_field(8, "team"));
         }
         declared.push(requirement(class, key, Some(field), None, &extra));
+        needs.push(Need {
+            field: index,
+            parent,
+            class,
+        });
     }
-    (requirements(&declared), count)
+    (requirements(&declared), needs)
 }
 
 /// Its request, and the message of an item.
@@ -125,6 +145,19 @@ fn messages(rpc: &str) -> Vec<Vec<u8>> {
             vec![
                 message_def("Run", &[named("name", 1), named("other", 2)], &[]),
                 request(&[runs, named("third", 3), partial]),
+            ]
+        }
+        "BatchDeleteWidgets" => {
+            let fields = [named("name", 1), named("other", 2), upsert];
+            let hoisted = field_def("allow_missing", 5, 8, &[]);
+            vec![
+                message_def("DeleteWidgetRequest", &fields, &[]),
+                request(&[
+                    parent_request_field(),
+                    repeated_field_def("requests", 2, 11, &of(".etag.v1.DeleteWidgetRequest")),
+                    partial,
+                    hoisted,
+                ]),
             ]
         }
         "BatchUpdateWidgets" => {
@@ -150,21 +183,35 @@ fn messages(rpc: &str) -> Vec<Vec<u8>> {
 
 /// A server of one method, for a caller with some of its permissions, who may
 /// be able to list teams or widgets where `lists` is set.
-fn server(draw: &mut Draw, rpc: &str, lists: bool) -> Option<Server> {
-    let (authz, keys) = match rpc {
-        "BatchUpdateWidgets" => (standard(&[]), vec!["update"]),
+fn server(draw: &mut Draw, rpc: &str, lists: bool) -> Option<(Server, Vec<Need>)> {
+    let (authz, keys, needs) = match rpc {
+        "BatchUpdateWidgets" => (standard(&[]), vec!["update"], vec![need(0, false, 3)]),
+        "BatchDeleteWidgets" => {
+            let on = |class, key, field| requirement(class, key, Some(field), None, &[]);
+            let declared = [
+                on(4, "delete", "requests[].name"),
+                on(3, "copy", "requests[].other"),
+            ];
+            let needs = vec![need(0, false, 4), need(1, false, 3)];
+            (requirements(&declared), vec!["delete", "copy"], needs)
+        }
         // An upsert also needs to create under the parent of the name.
-        "UpdateWidget" => (standard(&[]), vec!["update", "create"]),
+        "UpdateWidget" => {
+            let needs = vec![need(0, false, 3), need(0, true, 2)];
+            (standard(&[]), vec!["update", "create"], needs)
+        }
         _ => {
-            let (authz, count) = requested(draw, rpc);
-            (authz, KEYS[..count].to_vec())
+            let (authz, needs) = requested(draw, rpc);
+            (authz, KEYS[..needs.len()].to_vec(), needs)
         }
     };
     let mut messages = messages(rpc);
     messages.push(message_def("Done", &[], &[]));
     let output = match rpc {
         "GetWidget" | "UpdateWidget" => ".etag.v1.Widget",
-        "RunWidgets" | "BatchUpdateWidgets" => ".google.longrunning.Operation",
+        "RunWidgets" | "BatchUpdateWidgets" | "BatchDeleteWidgets" => {
+            ".google.longrunning.Operation"
+        }
         _ => ".etag.v1.Done",
     };
     let input = format!(".etag.v1.{rpc}Request");
@@ -204,7 +251,8 @@ fn server(draw: &mut Draw, rpc: &str, lists: bool) -> Option<Server> {
     handlers.wildcard_gets.push(path.clone());
     handlers.partial_batches.push(path);
     let store = Store::new(catalog, policy, projection).ok()?;
-    Server::register(store, handlers, ErrorPolicy::FailClosed).ok()
+    let server = Server::register(store, handlers, ErrorPolicy::FailClosed).ok()?;
+    Some((server, needs))
 }
 
 /// Most names are aliases, or nothing would be hidden.
@@ -213,32 +261,104 @@ fn name(draw: &mut Draw) -> &'static str {
     draw.pick(&NAMES[..reach])
 }
 
-/// One request, as its fields in order.
-fn body(draw: &mut Draw, rpc: &str) -> Vec<u8> {
-    let mut parts = Vec::new();
+/// The names in one request: three at most, by field. Those of a batch are
+/// first the one that it has itself, and then those of each item.
+struct Request {
+    body: Vec<u8>,
+    names: Vec<[&'static str; 3]>,
+    /// What it updates or deletes may be missing.
+    spares: bool,
+}
+
+fn request(draw: &mut Draw, rpc: &str) -> Request {
+    let (mut parts, mut names) = (Vec::new(), Vec::new());
     let items = 1 + draw.below(3);
     match rpc {
         "RunWidgets" => {
-            for _ in 0..items {
-                let pair = [1, 2].map(|number| str_field(number, name(draw)));
-                parts.push(rec(1, &concat(&pair)));
+            let pairs: Vec<_> = (0..items).map(|_| [name(draw), name(draw)]).collect();
+            let third = name(draw);
+            names.push(["", "", third]);
+            for [first, other] in pairs {
+                parts.push(rec(1, &concat(&[str_field(1, first), str_field(2, other)])));
+                names.push([first, other, ""]);
             }
-            parts.push(str_field(3, name(draw)));
+            parts.push(str_field(3, third));
         }
-        "BatchUpdateWidgets" => {
+        "BatchUpdateWidgets" | "BatchDeleteWidgets" => {
             if draw.one_in(2) {
                 let parent = draw.pick(&["companies/A/teams/now", TEAM, "companies/mine/teams/B"]);
                 parts.push(str_field(1, parent));
             }
+            names.push([""; 3]);
             for _ in 0..items {
-                parts.push(rec(2, &rec(1, &str_field(1, name(draw)))));
+                let item = name(draw);
+                if rpc == "BatchUpdateWidgets" {
+                    parts.push(rec(2, &rec(1, &str_field(1, item))));
+                    names.push([item, "", ""]);
+                } else {
+                    let other = name(draw);
+                    parts.push(rec(2, &concat(&[str_field(1, item), str_field(2, other)])));
+                    names.push([item, other, ""]);
+                }
             }
         }
-        "UpdateWidget" => parts.push(rec(1, &str_field(1, name(draw)))),
-        _ => parts.extend([1, 2, 3].map(|number| str_field(number, name(draw)))),
+        "UpdateWidget" => {
+            let item = name(draw);
+            parts.push(rec(1, &str_field(1, item)));
+            names.push([item, "", ""]);
+        }
+        _ => {
+            let all = [1, 2, 3].map(|_| name(draw));
+            parts.extend((1..).zip(all).map(|(number, name)| str_field(number, name)));
+            names.push(all);
+        }
     }
-    parts.push(num(4, draw.below(2) as u64));
-    concat(&parts)
+    let flag = draw.one_in(2);
+    parts.push(num(4, flag.into()));
+    let spares = match rpc {
+        "DeleteWidget" | "UpdateWidget" => flag,
+        "BatchDeleteWidgets" => draw.one_in(2),
+        _ => false,
+    };
+    if rpc == "BatchDeleteWidgets" {
+        parts.push(num(5, spares.into()));
+    }
+    Request {
+        body: concat(&parts),
+        names,
+        spares,
+    }
+}
+
+fn is_alias(name: &str) -> bool {
+    !name.is_empty() && !name.contains("/-/") && !ROWS.contains(&name)
+}
+
+/// The rows without which the handler of a permitted call finds nothing, for
+/// these names of its request.
+fn needed(needs: &[Need], names: &[[&'static str; 3]], spares: bool) -> Vec<&'static str> {
+    // An update that also needs a permission to create what it names is an
+    // upsert (§4.2).
+    let creates = needs.iter().any(|need| need.field == 0 && need.class == 2);
+    let deletes = needs.iter().any(|need| need.class == 4);
+    let action = needs.iter().find(|need| need.class == 3);
+    let updates = action.is_some_and(|need| need.field == 0 && !need.parent);
+    let upserts = creates && updates && !deletes;
+    let mut rows = Vec::new();
+    for need in needs {
+        for names in names {
+            let name = names[need.field];
+            if !ROWS.contains(&name) {
+                continue;
+            }
+            if need.parent {
+                rows.push(if name == TWIN { OTHER_TEAM } else { TEAM });
+            } else if need.field != 0 || !(spares || upserts) {
+                rows.push(name);
+            }
+        }
+    }
+    rows
 }
 
 /// How a call ends, or each item of a batch that may succeed in part.
@@ -282,11 +402,12 @@ impl End {
 
 fn differs(seen: &Option<Status>, blank: &Option<Status>) -> bool {
     match (seen, blank) {
+        (None, _) => false,
         // A call that passes may show it, and so may one that is permitted and
         // then found to be invalid.
-        (None, _) => false,
+        (Some(seen), _) if seen.code() == Code::InvalidArgument => false,
         (Some(_), None) => true,
-        (Some(seen), Some(blank)) => seen.code() != Code::InvalidArgument && !seen.wire_eq(blank),
+        (Some(seen), Some(blank)) => !seen.wire_eq(blank),
     }
 }
 
@@ -397,11 +518,15 @@ fn compare(servers: std::ops::Range<u64>) -> [usize; 2] {
     for number in servers {
         let mut draw = Draw(number);
         let rpc = draw.pick(&RPCS);
-        let Some(server) = server(&mut draw, rpc, true) else {
+        let Some((server, needs)) = server(&mut draw, rpc, true) else {
             continue;
         };
         for _ in 0..20 {
-            let body = body(&mut draw, rpc);
+            let Request {
+                body,
+                names,
+                spares,
+            } = request(&mut draw, rpc);
             let call = call(&format!("etag.v1.WidgetService/{rpc}"), body.clone());
             let rows = ROWS.map(|_| draw.pick(&[None, Some(false), Some(true)]));
             let blank = end(&server, &call, &nothing(), &rows);
@@ -414,6 +539,37 @@ fn compare(servers: std::ops::Range<u64>) -> [usize; 2] {
                 seen.told(),
                 blank.told()
             );
+            // The handler of a call that passes says what is missing, and then
+            // the same call has to end like that if the names led nowhere.
+            let together = match (&seen, &blank) {
+                (End::Items(_), End::Items(_)) => {
+                    names[1..].iter().map(std::slice::from_ref).collect()
+                }
+                (End::Items(_), _) => Vec::new(),
+                _ => vec![&names[..]],
+            };
+            let ends = seen.statuses().iter().zip(blank.statuses());
+            for ((seen, blank), names) in ends.zip(together) {
+                let agrees = match blank {
+                    Some(blank) => blank.code() == Code::NotFound,
+                    // Nothing is done to what does not exist.
+                    None => {
+                        !(rpc.contains("Delete") && spares && names.iter().any(|n| is_alias(n[0])))
+                    }
+                };
+                let needs = match rpc {
+                    "UpdateWidget" if !spares => &needs[..1],
+                    _ => &needs[..],
+                };
+                let gone = needed(needs, names, spares).into_iter().find(|row| {
+                    let index = ROWS.iter().position(|other| other == row);
+                    rows[index.unwrap()].is_none()
+                });
+                assert!(
+                    seen.is_some() || agrees || gone.is_none(),
+                    "server {number}, {rpc}, {names:?}: passed without {gone:?}"
+                );
+            }
             let failed = seen.statuses().iter().flatten().count();
             refused += failed;
             passed += seen.statuses().len() - failed;
@@ -436,11 +592,11 @@ fn no_refusal_shows_that_a_hidden_row_is_there() {
     for number in 0..500 {
         let mut draw = Draw(number);
         let rpc = draw.pick(&RPCS);
-        let Some(server) = server(&mut draw, rpc, false) else {
+        let Some((server, _)) = server(&mut draw, rpc, false) else {
             continue;
         };
         for _ in 0..20 {
-            let body = body(&mut draw, rpc);
+            let body = request(&mut draw, rpc).body;
             // The match of a wildcard decides which grants apply, so the caller
             // may use what it would not have found to be missing.
             if body.windows(3).any(|part| part == b"/-/") {

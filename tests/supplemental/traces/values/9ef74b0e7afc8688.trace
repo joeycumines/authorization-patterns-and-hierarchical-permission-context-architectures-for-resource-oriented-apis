@@ -1,0 +1,2 @@
+context::Group::Clone::clone (Group (Resource (Name "companies/A/teams/B2" ["companies" "A" "teams" "B2"])) 1 Allow [])
+= (Group (Resource (Name "companies/A/teams/B2" ["companies" "A" "teams" "B2"])) 1 Allow [])

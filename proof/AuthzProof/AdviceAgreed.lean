@@ -35,15 +35,17 @@ variable {s : server.Server} {a : server.Authority} {m : descriptor.Method} {it 
 theorem allowed_item {out} (canon : ∀ r ∈ a.rules.val, Canonical r.scope) (all : ∀ c ∈ it.checks.val, Clears s m a c)
     (named : ¬ Unnamed it) (h : ItemStatus s m region it a domain key out) :
     ¬ IsDenial out ∧ (it.invalid = false → out = none ∨ ItemMissing m it ∧ out = some (Handler.absent domain)) := by
+  have bound : ¬ ItemUnbound it := by
+    rintro (bad | ⟨c, mc, bad⟩)
+    · exact named bad
+    · have g := (all c mc).1.granted
+      unfold Granted at g; rw [show c.address = .Unbound from bad] at g; exact g
   rcases h with ⟨st, ⟨c, first, _⟩, _⟩ | ⟨_, ⟨unbound, _⟩ | ⟨_, ⟨missing, rfl⟩ | ⟨_, ⟨bad, rfl⟩ | ⟨_, rfl⟩⟩⟩⟩
   · exact (granted_open canon (all c first.mem) first.1).elim
-  · rcases unbound with bad | ⟨c, mc, bad⟩
-    · exact (named bad).elim
-    · have g := (all c mc).1.granted
-      unfold Granted at g; rw [show c.address = .Unbound from bad] at g; exact g.elim
+  · exact (bound unbound.1).elim
   · exact ⟨fun ⟨_, _, _, bad⟩ => (by cases bad), fun _ => .inr ⟨missing, rfl⟩⟩
   · refine ⟨fun ⟨_, _, _, bad⟩ => (by cases bad), fun ok => ?_⟩
-    rw [ok] at bad; cases bad
+    exact bad.elim (fun bad => by rw [ok] at bad; cases bad) fun bad => (bound bad).elim
   · exact ⟨id, fun _ => .inl rfl⟩
 
 /-- An item the client was refused is denied, over the first check that fails. -/

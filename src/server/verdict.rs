@@ -11,6 +11,8 @@ pub(super) const INDEPENDENT: u8 = 1;
 /// A requirement on the addressed field that the one matched row fails. For
 /// several rows, the method's primary permission comes first here.
 pub(super) const MATCHED: u8 = 2;
+/// A row that only has to be there. Its absence never explains a refusal.
+pub(super) const UNEXPLAINED: u8 = 3;
 
 /// One denial, in its group. The order within a group is declaration order.
 struct Cause {

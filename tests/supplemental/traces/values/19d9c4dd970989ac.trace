@@ -1,0 +1,4 @@
+alias::Visibility::Debug::fmt OwnResource []
+= (pair (Ok unit) ["OwnResource"])
+policy::Selector::Clone::clone (Selector Any (Class Execute))
+= (Selector Any (Class Execute))

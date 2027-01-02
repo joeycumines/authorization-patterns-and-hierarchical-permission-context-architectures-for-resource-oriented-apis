@@ -85,8 +85,11 @@ def check : request.Check :=
 def plan : request.Plan :=
   ⟨⟨[check],by decide⟩,⟨[],by decide⟩,t%"",⟨[],by decide⟩,none,none,some (.Concrete child),
     false,none,false,false,false,false⟩
+/-- The permit is unconditional, so the row only has to be there. -/
 def task : server.flow.Task :=
-  ⟨.Read ⟨child,⟨[],by decide⟩,⟨[],by decide⟩⟩, denial, ⟨[],by decide⟩, .CheckOnly, ⟨[],by decide⟩, true⟩
+  ⟨.Read ⟨child,⟨[],by decide⟩,⟨[],by decide⟩⟩, denial,
+    ⟨[⟨t%"", denial, none, ⟨3,by decide⟩, ⟨0,by decide⟩, false, true, .Subject⟩], by change 1 < UScalarTy.Usize.size; decide⟩,
+    .CheckOnly, ⟨[],by decide⟩⟩
 def gate : server.flow.Step :=
   .Pending ⟨t%"r42", t%"alice/session-1", t%"widgets.example", ⟨[], by decide⟩,
     ⟨[rule], by decide⟩, ⟨[], by decide⟩, .FailClosed, some plan, ⟨[task], by decide⟩, ⟨0, by decide⟩,

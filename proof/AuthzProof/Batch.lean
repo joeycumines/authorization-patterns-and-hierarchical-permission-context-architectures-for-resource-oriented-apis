@@ -16,7 +16,7 @@ def EmptyBatch (b : BatchSetup) : Pending → Prop :=
   match b.plan.blank with
   | none => (· = b.deferred base)
   | some blank => Pick (ReportsUnbindable b.region blank b.authority.rules.val (Boundaries b.server))
-      (fun q => ∃ r, RequestsOperation {base with invalid := true} b.method b.plan r ∧
+      (fun q => ∃ r, RequestsByOperation b.server.store.catalog b.method b.plan {base with invalid := true} r ∧
         Pick (r.partial = true) (· = r) (RequestsParent r b.server.store.catalog b.plan b.denial) q) (· = b.deferred base)
 
 def Batch (p : Pending) (s : server.Server) (a : server.Authority)
@@ -51,12 +51,13 @@ theorem Slotted.bare {a v p} (h : Slotted a 0 v p) (small : v ≤ TaskMax) (chec
     have := h.queue.size; have := h.alerts; have := call_room; omega,h.parents⟩
 
 theorem EmptyBatch.slotted {b : BatchSetup} {cost q} (h : EmptyBatch b q) (base : BeforeEffects b.authority cost b.initial) :
-    Slotted b.authority 0 (cost+2) q ∧ ChecksOnly q.tasks := by
+    Slotted b.authority 0 (cost + (b.plan.operation.val.length+2)) q ∧ ChecksOnly q.tasks := by
   have start : Slotted b.authority 0 cost (b.frame b.start) :=
     ⟨base.queue,List.length_eq_zero_iff.mpr base.statuses,List.length_eq_zero_iff.mpr base.order,
       List.length_eq_zero_iff.mpr base.effects,base.alerts,base.parents,base.opened⟩
-  have stops : Slotted b.authority 0 (cost+2) (b.deferred (b.frame b.start)) ∧ ChecksOnly (b.deferred (b.frame b.start)).tasks :=
-    ⟨{ start.more (Nat.le_add_right _ 2) with },base.outer⟩
+  have stops : Slotted b.authority 0 (cost + (b.plan.operation.val.length+2)) (b.deferred (b.frame b.start)) ∧
+      ChecksOnly (b.deferred (b.frame b.start)).tasks :=
+    ⟨{ start.more (Nat.le_add_right _ _) with },base.outer⟩
   unfold EmptyBatch at h
   cases blank : b.plan.blank <;> rw [blank] at h <;> dsimp only at h
   · subst h; exact stops
@@ -74,7 +75,7 @@ theorem Batch.framed {p s a m plan q cost} (h : Batch p s a m plan q)
   obtain ⟨key,primary,diag,_,mode,_,region,_,h⟩ := h
   rcases h with ⟨_,empty⟩ | ⟨ne,done⟩
   · obtain ⟨slotted,checks⟩ := empty.slotted inputs.base
-    exact slotted.bare (by have := inputs.space; unfold Work at this; omega) checks
+    exact slotted.bare (by have := inputs.space; unfold Work RowWork at this; dsimp only; omega) checks
   exact (screened (inputs.ready s primary diag region mode ne)).2 q done
 
 set_option maxHeartbeats 1000000 in
@@ -99,14 +100,14 @@ theorem batch {p a m plan cost} (s : server.Server) (h : BatchInputs p a m plan 
       refine known (boundaries_for s) (known run (pick_iff meaning (fun _ => ?_) (fun _ => ret rfl)))
       let b : BatchSetup := ⟨p,s,a,m,plan,key,diag,region,mode⟩
       have cap := h.space; have := call_room
-      unfold Work at cap
+      unfold Work RowWork at cap
       have told : Slotted a 0 cost {b.frame b.start with invalid := true} :=
         ⟨h.base.queue,List.length_eq_zero_iff.mpr h.base.statuses,List.length_eq_zero_iff.mpr h.base.order,
           List.length_eq_zero_iff.mpr h.base.effects,h.base.alerts,h.base.parents,h.base.opened⟩
-      refine bind_fact (request_operation {b.frame b.start with invalid := true} m plan h.operation
-        (by have := told.queue.size; omega) told.opened) (fun r asked => ?_)
+      refine bind_fact (request_by_operation s.store.catalog m plan h.size h.operation told.queue told.opened (by omega))
+        (fun r asked => ?_)
       have first := told.held (asked.keeps told.queue).held
-      exact pick (fun _ => ret rfl) (fun _ => request_parent r s plan diag (by have := first.queue.size; omega) first.opened)
+      exact pick (fun _ => ret rfl) (fun _ => request_parent s plan diag first.queue (by omega) first.opened)
   obtain ⟨_,q,run,rfl,spec⟩ := (screened (h.ready s chosen diag region mode ne)).1
   refine known run ?_
   exact ⟨q,q,rfl,rfl,spec⟩

@@ -33,6 +33,9 @@ theorem named_role (c : request.Check) : server.flow.named_role c = .ok (RoleOf 
 theorem RoleOf.not_witness (c : request.Check) : RoleOf c ≠ .Witness := by
   unfold RoleOf; split <;> nofun
 
+theorem RoleOf.not_subject (c : request.Check) : RoleOf c ≠ .Subject := by
+  unfold RoleOf; split <;> nofun
+
 theorem RoleOf.known {c : request.Check} (h : c.hidden = none) : RoleOf c = .Known := ite_eq_left h
 theorem RoleOf.hidden {c : request.Check} (h : c.hidden ≠ none) : RoleOf c = .Hidden := ite_eq_right h
 

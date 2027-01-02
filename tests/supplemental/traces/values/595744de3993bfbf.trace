@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic UnresolvedType (Place "a" []))
+= (Diagnostic UnresolvedType (Place "a" []))

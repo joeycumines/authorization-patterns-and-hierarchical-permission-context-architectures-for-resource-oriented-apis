@@ -85,6 +85,9 @@ private theorem lost_keeps {p : Pending} {item addressed q} (h : Loses p item ad
 
 private theorem need_keeps {row absent n p q c} (own : c.group = UNDISCLOSED) (late : n.item = none → n.group = UNDISCLOSED → c.order.val ≤ n.order.val)
     (h : ObservesNeed row absent n p q) : Keeps p q c := by
+  rcases h with ⟨_, ⟨_, h⟩ | ⟨_, rfl⟩⟩ | ⟨_, h⟩
+  · exact lacked_keeps h c
+  · exact .refl ..
   have noted : Keeps p (Noted p n) c := explained_keeps own late _
   have kept : Keeps p (Kept p n) c := by
     unfold Kept; split
@@ -198,12 +201,8 @@ theorem applied_keeps {p t e q c} (h : AppliesFor p t e (.Ok (),q)) (here : t �
   unfold AppliesFor at h
   cases work : t.work <;> cases e <;> simp only [work] at h
   case Read.Row d row =>
-    rcases h with ⟨_, r, ⟨seen, walk, last⟩, eq⟩ | ⟨_, h⟩
-    · cases eq
-      have walked := walk_keeps s.own walk (s.ahead t here)
-      rcases last with ⟨_, h⟩ | ⟨_, rfl⟩
-      · exact walked.trans (lacked_keeps h c)
-      · exact walked
+    rcases h with ⟨_, r, walk, eq⟩ | ⟨_, h⟩
+    · cases eq; exact walk_keeps s.own walk (s.ahead t here)
     · cases h
   case HandlerPolicy.Policy | DeploymentPolicy.Policy =>
     rw [PolicyReport.passed h |>.2.2.2]; exact .refl ..
@@ -788,43 +787,51 @@ theorem settled_denial {p : Pending} {c : Cause} (s : Settled p c) (single : Sin
 
 /-! ## The prepared call -/
 
-/-- What follows the scheduling of the operation's own checks gives no cause and takes no question back. What it asks has no requirement, but it can need
-a row that a requirement is about. -/
+/-- What follows the scheduling of the operation's own checks gives no cause and takes no question back. It asks for rows that have to be there, and the
+absence of one never explains a refusal. -/
 structure Quiet (p q : Pending) : Prop where
   verdict : q.verdict = p.verdict
-  tasks : ∀ t ∈ q.tasks.val, (∃ u ∈ p.tasks.val, u.needs = t.needs) ∨ t.needs.val = []
+  tasks : ∀ t ∈ q.tasks.val, ∀ n ∈ t.needs.val, (∃ u ∈ p.tasks.val, n ∈ u.needs.val) ∨ n.group ≠ UNDISCLOSED
   batch : q.batch_denial = p.batch_denial
   slots : q.statuses = p.statuses
 
-theorem Quiet.refl (p : Pending) : Quiet p p := ⟨rfl, fun t mt => .inl ⟨t, mt, rfl⟩, rfl, rfl⟩
+private theorem same_tasks {p : Pending} (t) (mt : t ∈ p.tasks.val) (n) (mn : n ∈ t.needs.val) :
+    (∃ u ∈ p.tasks.val, n ∈ u.needs.val) ∨ n.group ≠ UNDISCLOSED := .inl ⟨t, mt, mn⟩
+
+theorem Quiet.refl (p : Pending) : Quiet p p := ⟨rfl, same_tasks, rfl, rfl⟩
 theorem Quiet.trans {p q r : Pending} (a : Quiet p q) (b : Quiet q r) : Quiet p r :=
-  ⟨b.verdict.trans a.verdict, fun t mt => (b.tasks t mt).elim (fun ⟨u, mu, e⟩ => e ▸ a.tasks u mu) .inr, b.batch.trans a.batch, b.slots.trans a.slots⟩
+  ⟨b.verdict.trans a.verdict, fun t mt n mn => (b.tasks t mt n mn).elim (fun ⟨u, mu, mn⟩ => a.tasks u mu n mn) .inr, b.batch.trans a.batch, b.slots.trans a.slots⟩
 theorem Quiet.settled {p q c} (h : Quiet p q) (s : Settled p c) : Settled q c :=
-  ⟨by rw [h.verdict]; exact s.first, s.own, fun t mt n mn => (h.tasks t mt).elim (fun ⟨u, mu, e⟩ => s.ahead u mu n (e ▸ mn)) fun none_ => by rw [none_] at mn; cases mn⟩
+  ⟨by rw [h.verdict]; exact s.first, s.own, fun t mt n mn none_ own => (h.tasks t mt n mn).elim (fun ⟨u, mu, mn⟩ => s.ahead u mu n mn none_ own) fun other => (other own).elim⟩
 theorem Quiet.single {p q} (h : Quiet p q) (s : Single p) : Single q := ⟨h.batch.trans s.batch, by rw [h.slots]; exact s.slots⟩
 
 private theorem Quiet.append {p : Pending} {ts : Tasks} {t} (e : ts.val = p.tasks.val ++ [t]) (free : t.needs.val = []) : Quiet p {p with tasks := ts} :=
-  ⟨rfl, fun x mx => by
-    change x ∈ ts.val at mx
-    rw [e] at mx
-    exact (List.mem_append.mp mx).imp (fun mx => ⟨x, mx, rfl⟩) fun mx => by cases List.mem_singleton.mp mx; exact free, rfl, rfl⟩
+  ⟨rfl, fun x mx n mn => (List.mem_append.mp (e ▸ mx)).imp (fun mx => ⟨x, mx, mn⟩) fun mx => by
+    (cases List.mem_singleton.mp mx; rw [free] at mn; cases mn), rfl, rfl⟩
 
-private theorem requests {p n diag needed q} (h : RequestsRow p n diag needed q) : Quiet p q := by
-  obtain ⟨⟨i, r⟩, place, last⟩ := h
-  have first : Quiet p r := by
-    rcases place.2 with ⟨_, same⟩ | ⟨_, ts, e, same⟩ <;> dsimp only at same <;> subst same
-    · exact .refl _
-    · exact .append e rfl
-  refine first.trans ?_
-  rcases last with ⟨_, t, at_, same⟩ | ⟨_, rfl⟩
-  · dsimp only at same at_; subst same
-    refine ⟨rfl, fun u mu => .inl ?_, rfl, rfl⟩
-    change u ∈ (r.tasks.set i _).val at mu
-    rw [Slice.set_val] at mu
-    rcases List.mem_or_eq_of_mem_set mu with old | rfl
-    · exact ⟨u, old, rfl⟩
-    · exact ⟨t, List.mem_of_getElem? at_, rfl⟩
-  · exact .refl _
+private theorem places {p n diag out} (h : Placement p n diag out) : Quiet p out.2 := by
+  rcases h.2 with ⟨_, same⟩ | ⟨_, ts, e, same⟩
+  · rw [same]; exact .refl _
+  · rw [same]; exact .append e rfl
+
+private theorem requests {p n diag item addressed q} (h : RequestsPresence p n diag item addressed q) : Quiet p q := by
+  obtain ⟨⟨i, r⟩, place, t, at_, needs, add, rfl⟩ := h
+  refine (places place).trans ⟨rfl, fun u mu n mn => ?_, rfl, rfl⟩
+  change u ∈ (r.tasks.set i _).val at mu
+  rw [Slice.set_val] at mu
+  rcases List.mem_or_eq_of_mem_set mu with old | rfl
+  · exact .inl ⟨u, old, mn⟩
+  change n ∈ needs.val at mn
+  rw [add] at mn
+  refine (List.mem_append.mp mn).imp (fun mn => ⟨t, List.mem_of_getElem? at_, mn⟩) fun mn => ?_
+  cases List.mem_singleton.mp mn; exact (by decide : server.verdict.UNEXPLAINED ≠ UNDISCLOSED)
+
+private theorem surveys {cat m plan p q} (h : Survey cat m plan p q) : Quiet p q := by
+  obtain ⟨missing, _, rows⟩ := h
+  have told : Quiet p {p with missing} := ⟨rfl, same_tasks, rfl, rfl⟩
+  rcases rows with ⟨_, _, _, rows⟩ | ⟨_, rfl⟩
+  · exact told.trans (rows.rel Quiet.refl .trans fun _ => requests)
+  · exact told
 
 private theorem collides {p c ty parent name item diag moving out} (h : Collision p c ty parent name item diag moving out) : Quiet p out.2 := by
   obtain ⟨ps, _, h⟩ := h
@@ -837,7 +844,7 @@ private theorem heads {p cat m target cs id item out} (h : Destination p cat m t
   cases addr : m.address <;> rw [addr] at h <;> dsimp only at h
   · rcases h with ⟨c, _, n, _, src, _, ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩⟩ | ⟨_, h⟩
     · rcases h with ⟨_, _, _, h⟩ | ⟨_, ⟨_, h⟩ | ⟨_, _, _, _, _, _, _, _, _, _, h⟩⟩
-      · cases h; exact ⟨rfl, fun t mt => .inl ⟨t, mt, rfl⟩, rfl, rfl⟩
+      · cases h; exact ⟨rfl, same_tasks, rfl, rfl⟩
       · cases h; exact .refl p
       · exact collides h
     · exact collides h
@@ -849,7 +856,7 @@ private theorem heads {p cat m target cs id item out} (h : Destination p cat m t
     · cases h; exact .refl p
 
 private theorem aims {p cat m plan out} (h : Singular p cat m plan out) : Quiet p out.2 := by
-  have sole (e) : Quiet p (Sole p e) := ⟨rfl, fun t mt => .inl ⟨t, mt, rfl⟩, rfl, rfl⟩
+  have sole (e) : Quiet p (Sole p e) := ⟨rfl, same_tasks, rfl, rfl⟩
   obtain ⟨first, _, lead, _, diag, _, h⟩ := h
   unfold AtTarget at h
   cases listing : m.item_filter <;> rw [listing] at h <;> dsimp only at h
@@ -870,11 +877,12 @@ private theorem aims {p cat m plan out} (h : Singular p cat m plan out) : Quiet 
       rcases h with ⟨_, h⟩ | ⟨_, state, member, h⟩
       · cases h; exact sole _
       refine ((sole (Proposed n p.kind)).trans ?_).trans (heads h)
-      rcases member with ⟨_, rfl⟩ | ⟨_, row⟩
+      rcases member with ⟨_, rfl⟩ | ⟨_, ⟨_, _, place⟩ | ⟨_, row⟩⟩
       · exact .refl _
+      · exact places place
       · exact requests row
     case Wildcard => rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h <;> exact sole _
-    all_goals cases h; exact ⟨rfl, fun t mt => .inl ⟨t, mt, rfl⟩, rfl, rfl⟩
+    all_goals cases h; exact ⟨rfl, same_tasks, rfl, rfl⟩
 
 /-- **A refusal is settled by the request and the rules.** Of a call on one resource, take the first requirement that keeps from the caller that the addressed name
 is missing, where none before it is on a derived parent. Its denial names what the caller wrote and the requirement's own key. It is already the call's
@@ -886,9 +894,11 @@ theorem begun_settles {s a m plan p} (h : Released.Begun s a m plan p) (single :
   obtain ⟨_, _, _, _, q, r, _, _, sch, aim, rfl⟩ := h
   obtain ⟨d, denial, settled⟩ := scheduled_settles sch rfl rfl at_ kept sole
   have quiet : Quiet q r := by
-    rcases aim with ⟨batch, _⟩ | ⟨_, ⟨_, _, _, e⟩ | ⟨_, one⟩⟩
+    obtain ⟨_, survey, aim⟩ := aim
+    refine (surveys survey).trans ?_
+    rcases aim with ⟨batch, _⟩ | ⟨_, ⟨_, e⟩ | ⟨_, one⟩⟩
     · exact (single batch).elim
-    · cases e; exact ⟨rfl, fun t mt => .inl ⟨t, mt, rfl⟩, rfl, rfl⟩
+    · cases e; exact ⟨rfl, same_tasks, rfl, rfl⟩
     · exact aims one
   have firm := (Released.all_asked sch (Released.unplaced _) nofun).1.firm
   have alone : Single r := quiet.single ⟨firm.batch, List.eq_nil_of_length_eq_zero firm.slots⟩

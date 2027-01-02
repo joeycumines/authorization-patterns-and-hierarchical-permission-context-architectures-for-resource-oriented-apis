@@ -112,8 +112,15 @@ theorem lost {p item addressed q} (h : Loses p item addressed q) (at_ : Placed p
     exact ⟨.refuse cause, .inl (refuse_turned cause at_ o)⟩
   · exact (lacked h at_).imp_right .inr
 
+/-- A row that only has to be there takes nothing back, whether it is there or not. -/
+theorem subject_seen {row absent n p q} (h : ObservesNeed row absent n p q) (subject : n.role = .Subject) (at_ : Placed p n.item) : Later p q := by
+  rcases h with ⟨_, ⟨_, h⟩ | ⟨_, rfl⟩⟩ | ⟨no, _⟩
+  · exact (lacked h at_).1
+  · exact .refl _
+  · exact (no subject).elim
+
 /-- A requirement whose row was seen passed, or its call or request is refused, or the row was lost. The caller may know that, or the name counts as unknown. -/
-theorem need_seen {row absent n p q} (h : ObservesNeed row absent n p q) (at_ : Placed p n.item) (o : n.item ≠ none → OuterFirst p) :
+theorem need_judged {row absent n p q} (h : JudgesNeed row absent n p q) (at_ : Placed p n.item) (o : n.item ≠ none → OuterFirst p) :
     Later p q ∧ (n.role = .Witness ∨ Passes p n.key row ∨ Turned q n.item ∨ (n.role = .Hidden ∨ absent = true ∧ n.disclose = true) ∧ Lost p q n.item n.addressed) := by
   have noted : Later p (Noted p n) := .explained ..
   have kept : Later p (Kept p n) := by
@@ -134,13 +141,18 @@ theorem need_seen {row absent n p q} (h : ObservesNeed row absent n p q) (at_ : 
     · have := Released.denied at_ o n.group n.order n.denial
       exact ⟨noted.trans (.refuse (explained_caused at_ _ _ _)), .inr (.inr (.inl this.2))⟩
 
+theorem need_seen {row absent n p q} (h : ObservesNeed row absent n p q) (at_ : Placed p n.item) (o : n.item ≠ none → OuterFirst p) : Later p q := by
+  by_cases subject : n.role = .Subject
+  · exact subject_seen h subject at_
+  · exact (need_judged (h.judges subject) at_ o).1
+
 /-- Each need of a row is looked at, in turn. -/
 theorem needs_seen {row absent n ns p q} (h : Through (fun _ => ObservesNeed row absent) n ns p q) (at_ : ∀ x ∈ ns, Placed p x.item)
     (o : ∀ x ∈ ns, x.item ≠ none → OuterFirst p) : Later p q ∧ ∀ x ∈ ns, ∃ r r', Later p r ∧ Later r' q ∧ ObservesNeed row absent x r r' := by
   induction h with
   | nil => exact ⟨.refl _, nofun⟩
   | cons _ step _ ih =>
-    have first := (need_seen step (at_ _ List.mem_cons_self) (o _ List.mem_cons_self)).1
+    have first := need_seen step (at_ _ List.mem_cons_self) (o _ List.mem_cons_self)
     obtain ⟨later, all⟩ := ih (fun x mx => first.placed (at_ x (List.mem_cons_of_mem _ mx))) fun x mx ne => first.ordered (o x (List.mem_cons_of_mem _ mx) ne)
     refine ⟨first.trans later, fun y my => ?_⟩
     rcases List.mem_cons.mp my with rfl | my
@@ -152,13 +164,7 @@ theorem unplaced (p : Pending) : Placed p none := ⟨nofun, nofun, nofun⟩
 /-- A row that was read answers each requirement that waited for it. -/
 theorem row_seen {t row p q} (h : ObservesRow t row p q) (sound : ∀ x ∈ t.needs.val, Sound p t x) :
     Later p q ∧ ∀ x ∈ t.needs.val, ∃ r r', Later p r ∧ Later r' q ∧ ObservesNeed row (AbsentRow row) x r r' := by
-  obtain ⟨seen, walk, last⟩ := h
-  obtain ⟨later, all⟩ := needs_seen walk (fun x mx => (sound x mx).place) fun x mx => (sound x mx).outer
-  have rest : Later seen q := by
-    rcases last with ⟨_, h⟩ | ⟨_, rfl⟩
-    · exact (lacked h (unplaced _)).1
-    · exact .refl _
-  exact ⟨later.trans rest, fun x mx => by obtain ⟨r, r', a, b, c⟩ := all x mx; exact ⟨r, r', a, b.trans rest, c⟩⟩
+  exact needs_seen h (fun x mx => (sound x mx).place) fun x mx => (sound x mx).outer
 
 theorem shared_later (item p ns) : Later p (SharedDenials item p ns) := by
   unfold SharedDenials

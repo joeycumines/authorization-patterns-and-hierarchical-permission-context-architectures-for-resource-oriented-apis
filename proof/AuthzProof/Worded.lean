@@ -142,85 +142,93 @@ private theorem read_denial {d} (ok : IsDenial (some d)) (w : Worded p) : IsDeni
     · exact ok
     · exact w.batch d at_
 
-theorem Says.read_row {a n need} (row : ReadRow a n need p q) (ok : IsDenial (some need.denial)) (of : need.item ≠ none → p.batch_denial ≠ none) : Says p q := by
-  obtain ⟨⟨k, r⟩, place, t, at_, d, work, demand, _, needs, add, rfl⟩ := row
-  have first : Says p r := by
-    rcases place.2 with ⟨_, e⟩ | ⟨_, ts, e, eq⟩
-    · dsimp only at e; exact e ▸ .refl p
-    · dsimp only at eq; exact eq ▸ .pushed e nofun (read_denial ok) trivial
+theorem Says.placed {n d out} (place : Placement p n d out) (ok : IsDenial (some d)) : Says p out.2 := by
+  rcases place.2 with ⟨_, e⟩ | ⟨_, ts, e, eq⟩
+  · exact e ▸ .refl p
+  · exact eq ▸ .pushed e nofun (read_denial ok) trivial
+
+/-- A need is put beside the others that wait for its row. -/
+private theorem Says.attached {r : Pending} {k : Std.Usize} {t t' : Task} {need : Need} (first : Says p r) (at_ : r.tasks.val[k.val]? = some t)
+    (denial : t'.denial = t.denial) (asking : Asking t') (add : t'.needs.val = t.needs.val ++ [need]) (ok : IsDenial (some need.denial))
+    (of : need.item ≠ none → p.batch_denial ≠ none) : Says p {r with tasks := r.tasks.set k t'} := by
   refine first.trans (.queued (Nat.le_of_eq (by rw [Slice.set_val, List.length_set])) fun x mx => ?_)
   rw [Slice.set_val] at mx
   refine (List.mem_or_eq_of_mem_set mx).imp_right fun e => ?_
   subst e
-  refine ⟨fun h n mn => ?_, fun h => h.primary t (List.mem_of_getElem? at_), trivial⟩
-  change n ∈ needs.val at mn
+  refine ⟨fun h n mn => ?_, fun h => denial ▸ h.primary t (List.mem_of_getElem? at_), asking⟩
   rw [add] at mn
   rcases List.mem_append.mp mn with mn | mn
   · exact h.needs t (List.mem_of_getElem? at_) n mn
   · cases List.mem_singleton.mp mn
     exact ⟨ok, fun ne => by rw [first.batch]; exact of ne⟩
+
+theorem Says.read_row {a n need} (row : ReadRow a n need p q) (ok : IsDenial (some need.denial)) (of : need.item ≠ none → p.batch_denial ≠ none) : Says p q := by
+  obtain ⟨_, place, t, at_, d, work, demand, _, needs, add, rfl⟩ := row
+  exact (Says.placed place ok).attached at_ rfl trivial add ok of
+
+theorem Says.presence {n d item addressed} (h : RequestsPresence p n d item addressed q) (ok : IsDenial (some d))
+    (of : item ≠ none → p.batch_denial ≠ none) : Says p q := by
+  obtain ⟨_, place, t, at_, needs, add, rfl⟩ := h
+  obtain ⟨t', d, at', read, _⟩ := place.read
+  cases at_.symm.trans at'
+  exact (Says.placed place ok).attached at_ rfl (by unfold Asking; dsimp only; rw [read]; trivial) add ok of
 end
 
 /-! ## The rows that a call needs beside its checks -/
 
-theorem requested_says {p n diag needed q} (h : RequestsRow p n diag needed q) (ok : IsDenial (some diag)) : Says p q := by
-  obtain ⟨⟨i, r⟩, place, h⟩ := h
-  have first : Says p r := by
-    rcases place.2 with ⟨_, e⟩ | ⟨_, ts, e, eq⟩
-    · dsimp only at e; exact e ▸ .refl p
-    · dsimp only at eq; exact eq ▸ .pushed e nofun (read_denial ok) trivial
-  refine first.trans ?_
-  rcases h with ⟨_, t, at_, rfl⟩ | ⟨_, rfl⟩
-  · refine .queued (Nat.le_of_eq (by rw [Slice.set_val, List.length_set])) fun x mx => ?_
-    rw [Slice.set_val] at mx
-    refine (List.mem_or_eq_of_mem_set mx).imp_right fun e => ?_
-    subst e
-    obtain ⟨t', d, at', read, _⟩ := place.read
-    cases at_.symm.trans at'
-    exact ⟨fun h => h.needs t (List.mem_of_getElem? at_), fun h => h.primary t (List.mem_of_getElem? at_), by unfold Asking; dsimp only; rw [read]; trivial⟩
-  · exact .refl _
-
-theorem resource_says {p cat n diag q} (h : RequestsResource p cat n diag q) (ok : IsDenial (some diag)) : Says p q :=
-  h.elim (fun h => requested_says h.2 ok) fun h => h.2 ▸ .refl p
-
 theorem primary_worded {domain m cs d} (h : PrimaryDenial domain m cs d) : IsDenial (some d) := by
   obtain ⟨_, _, _, denial, _⟩ := h; exact check_denial denial
 
-theorem operation_says {p m plan q} (h : RequestsOperation p m plan q) : Says p q := by
-  rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, act, _, h⟩⟩⟩
+theorem operation_worded {domain m cs d} (h : OperationDenial domain m cs d) : IsDenial (some d) := by
+  rcases h with h | ⟨_, _, _, h⟩
+  · exact primary_worded h
+  · exact issued_denial h
+
+/-- What the call asks about the resource that it is for. -/
+theorem member_says {m n act diag} (h : Membership p m n act diag q) (ok : IsDenial (some diag)) : Says p q := by
+  rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, _, place⟩ | ⟨_, h⟩⟩
   · exact .refl _
-  · exact .refl _
-  · exact .refl _
-  cases at_ : act.address <;> rw [at_] at h <;> dsimp only at h
-  case Concrete =>
-    obtain ⟨_, prime, ⟨_, rfl⟩ | ⟨_, h⟩⟩ := h
-    · exact .refl _
-    · exact requested_says h (primary_worded prime)
-  all_goals subst h; exact .refl _
+  · exact .placed place ok
+  · exact .presence h ok nofun
+
+theorem named_says {cat m U item address cs diag p q} (h : RequestsNamed cat m U item address cs diag p q) (ok : IsDenial (some diag))
+    (of : item ≠ none → p.batch_denial ≠ none) : Says p q := by
+  refine h.rel (R := fun p q => (item ≠ none → p.batch_denial ≠ none) → Says p q) (fun _ _ => .refl _) (fun f g of => ?_) (fun denial h of => ?_) of
+  · have one := f of
+    exact one.trans (g fun ne => by rw [one.batch]; exact of ne)
+  · refine .presence h ?_ of
+    rcases denial with rfl | ⟨_, denial⟩
+    · exact ok
+    · exact check_denial denial
+
+theorem operation_says {cat m plan p q} (h : RequestsByOperation cat m plan p q) : Says p q := by
+  obtain ⟨_, denial, h⟩ := h; exact named_says h (operation_worded denial) nofun
 
 theorem parent_says {p cat plan diag q} (h : RequestsParent p cat plan diag q) (ok : IsDenial (some diag)) : Says p q := by
   unfold RequestsParent at h
   repeat' split at h
-  all_goals first | exact resource_says h ok | (subst h; exact .refl _)
+  all_goals first
+    | exact h.elim (fun h => .presence h.2 ok nofun) (fun h => h.2 ▸ .refl _)
+    | (subst h; exact .refl _)
 
-theorem rows_say {s a m plan region diag p q} (h : RequestsResources s a m plan region diag p q) (ok : IsDenial (some diag)) : Says p q := by
-  rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, h⟩ | ⟨_, ⟨_, r, op, x, items, last⟩ | ⟨_, rfl⟩⟩⟩
+theorem rows_say {s a m plan region diag p q} (h : RequestsResources s a m plan region diag p q) (ok : IsDenial (some diag))
+    (of : p.batch_denial ≠ none) : Says p q := by
+  rcases h with ⟨_, rfl⟩ | ⟨_, whole, _, r, op, t, items, last⟩
   · exact .refl _
-  · exact operation_says h
-  · refine ((operation_says op).trans (?_ : Says r x.1)).trans (last.elim (fun h => parent_says h.2 ok) fun h => h.2 ▸ .refl _)
-    suffices all : ∀ {n xs} {y x : RowState}, Pass (ItemRowTurn s a m plan region diag) (fun x y => y = x) n xs y x → Says y.1 x.1 from all items
-    intro n xs y x h
-    induction h with
-    | endAt e => cases e; exact .refl _
-    | stop _ step => obtain ⟨_, _, _, _, bad⟩ := step; cases bad
-    | more _ step _ ih =>
-      obtain ⟨_, _, r, ⟨target, _, row⟩, e⟩ := step
-      cases e
-      refine .trans ?_ ih
-      cases target with
-      | none => cases row; exact .refl _
-      | some => exact row.elim (fun h => h.2 ▸ .refl _) fun h => resource_says h.2 ok
-  · exact .refl _
+  have first : Says p r := op.elim (fun h => operation_says h.2) (fun h => h.2 ▸ .refl _)
+  refine (first.trans (?_ : Says r t)).trans (last.elim (fun h => parent_says h.2 ok) fun h => h.2 ▸ .refl _)
+  suffices all : ∀ {n xs y x}, Pass (ItemRowTurn s.store.catalog m plan whole diag) (fun x y => y = x) n xs y x → y.batch_denial ≠ none → Says y x from
+    all items (by rw [first.batch]; exact of)
+  intro n xs y x h
+  induction h with
+  | endAt e => cases e; exact fun _ => .refl _
+  | stop _ step => obtain ⟨_, _, bad⟩ := step; cases bad
+  | more _ step _ ih =>
+    obtain ⟨r, row, e⟩ := step
+    cases e
+    intro of
+    have one := row.elim (fun h => named_says h.2 ok fun _ => of) (fun h => h.2 ▸ .refl _)
+    exact one.trans (ih (by rw [one.batch]; exact of))
 
 /-! ## The checks -/
 
@@ -323,6 +331,9 @@ theorem scheduled_says {s a m target hidden cs item p out} (h : Scheduled s a m 
 
 theorem need_says {row absent n p q} (h : ObservesNeed row absent n p q) (ok : IsDenial (some n.denial)) (of : n.item ≠ none → p.batch_denial ≠ none) : Says p q := by
   have first : Says p (Kept p n) := .explained_if p n.item n.group n.order ok (n.addressed = false ∧ n.group = INDEPENDENT)
+  rcases h with ⟨_, ⟨_, h⟩ | ⟨_, rfl⟩⟩ | ⟨_, h⟩
+  · exact lacked_says h of
+  · exact .refl _
   rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, h⟩ | ⟨_, ⟨_, ⟨_, rfl⟩ | ⟨_, h⟩⟩ | ⟨_, rfl⟩⟩⟩
   · exact .refl _
   · exact lost_says h of
@@ -417,12 +428,8 @@ theorem applied_says {p t e q} (h : AppliesFor p t e (.Ok (),q)) (here : t ∈ p
   unfold AppliesFor at h
   cases work : t.work <;> cases e <;> simp only [work] at h
   case Read.Row d row =>
-    rcases h with ⟨_, r, ⟨seen, walk, last⟩, eq⟩ | ⟨_, h⟩
-    · cases eq
-      have walked := walk_says walk (w.needs t here)
-      rcases last with ⟨_, h⟩ | ⟨_, rfl⟩
-      · exact walked.trans (lacked_says h nofun)
-      · exact walked
+    rcases h with ⟨_, r, walk, eq⟩ | ⟨_, h⟩
+    · cases eq; exact walk_says walk (w.needs t here)
     · cases h
   case HandlerPolicy.Policy | DeploymentPolicy.Policy =>
     rw [PolicyReport.passed h |>.2.2.2]; exact .refl _
@@ -644,7 +651,7 @@ theorem batch_order {p s a m plan q} (h : Batch p s a m plan q) (o : Outermost p
     unfold BatchSetup.AfterScheduling at fin
     split at fin
     · obtain ⟨r', rows, r, place, last⟩ := fin
-      have says := scheduled.trans (rows_say rows denied)
+      have says := scheduled.trans (rows_say rows denied (by rw [scheduled.batch]; exact (start w).2.2.1))
       have one : Trails r' r := by
         rcases place with ⟨_, place⟩ | ⟨_, rfl⟩
         · exact destinations_trail place
@@ -697,9 +704,7 @@ theorem singular_order {p cat m plan out} (h : Singular p cat m plan out) (o : O
       rcases h with ⟨_, h⟩ | ⟨_, state, member, h⟩
       · cases h; exact fine (sole _)
       refine toward (e := Proposed n p.kind) ?_ h
-      rcases member with ⟨_, h⟩ | ⟨_, row⟩
-      · rw [h]; exact .refl _
-      · exact requested_says row ok
+      exact member_says member ok
     case Wildcard => rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h <;> exact fine (sole _)
     all_goals cases h; exact fine (.same rfl rfl rfl rfl rfl)
 

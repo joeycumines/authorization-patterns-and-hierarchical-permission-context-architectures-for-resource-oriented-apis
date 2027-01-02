@@ -11,8 +11,9 @@ open Aeneas.Bounded authz server.flow
 namespace AuthzProof.Enforcement.BatchSetup
 open Gives SchemaRules Grants
 
+/-- The checks of the items, the rows that have to be there, the destinations and the host's outcome. -/
 def Work (plan : request.Plan) :=
-  2*CheckCount plan.items.val + 2*plan.items.val.length + 3
+  2*CheckCount plan.items.val + RowWork plan + plan.items.val.length + 1
 
 structure ReadyForItems (b : BatchSetup) (cost : Nat) : Prop where
   base : BeforeEffects b.authority cost b.initial
@@ -64,8 +65,8 @@ theorem after_framed {b : BatchSetup} {cost} (ready : ReadyForItems b cost)
   unfold AfterScheduling at step
   split at step
   · obtain ⟨r,rows,q,⟨_,places⟩ | ⟨_,rfl⟩,done⟩ := step
-    all_goals have read := (request_resources b.server b.authority b.method b.plan b.region b.denial prior ready.operation
-      (by omega)).2 _ rows
+    all_goals have read := (request_resources b.server b.authority b.method b.plan b.region b.denial prior ready.size
+      ready.operation ready.checks (by omega)).2 _ rows
     · have post := (batch_destinations b.server.store.catalog b.method b.plan read ready.size ready.checks ready.named
         (by omega)).2 q places
       exact done.framed post ready.nonempty (by omega)
@@ -130,8 +131,8 @@ theorem finish {b cost} (ready : ReadyForItems b cost)
     | true =>
       have bound := staged.queue.size
       dsimp only at bound
-      obtain ⟨asks,asked⟩ := request_resources b.server b.authority b.method b.plan b.region b.denial staged ready.operation
-        (by omega)
+      obtain ⟨asks,asked⟩ := request_resources b.server b.authority b.method b.plan b.region b.denial staged ready.size
+        ready.operation ready.checks (by omega)
       conv => arg 3;ext; simp only [AfterScheduling,ite_true]
       have join (q : Pending) (room : q.tasks.val.length+1 < UScalarTy.Usize.size) :
           Gives (EndsAt pack) (b.AddPartialCall q) (b.AddPartial q) := add_partial room

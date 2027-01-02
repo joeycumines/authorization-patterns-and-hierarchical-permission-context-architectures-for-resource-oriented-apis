@@ -102,6 +102,11 @@ fn end(
                 asked.push(name.as_str().to_owned());
                 Evidence::Row(observation(&name, "r1", row))
             }
+            Obligation::Destination { parent, id, .. } => {
+                let id = if id.is_empty() { "assigned" } else { id };
+                let free = nm(&format!("{parent}/widgets/{id}"));
+                Evidence::Destination(observation(&free, "r1", Presence::Absent))
+            }
             Obligation::PartialBatch => {
                 let items = pending.batch_failures().unwrap();
                 let items = items.iter().map(|item| match item {
@@ -267,6 +272,158 @@ fn a_partial_batch_fails_as_a_whole_without_its_own_resource() {
     }
 }
 
+/// Whatever a batch names and does not find comes before what is wrong with it
+/// (§4.3): what an item creates something in, what it only refers to, and what
+/// the whole batch refers to. In a partial batch each item answers for itself.
+#[test]
+fn a_batch_reports_what_is_missing_before_what_is_wrong() {
+    let of = |ty: &str| str_field(6, &format!(".etag.v1.{ty}"));
+    let one = [
+        parent_request_field(),
+        field_def("widget", 2, 11, &[of("Widget")]),
+        named(3, "template", TYPE),
+    ];
+    let many = [
+        parent_request_field(),
+        repeated_field_def("requests", 2, 11, &[of("CreateWidgetRequest")]),
+        named(3, "sponsor", TEAM_TYPE),
+        flag(4, "return_partial_success"),
+    ];
+    let messages = [
+        message_def("CreateWidgetRequest", &one, &[]),
+        message_def("BatchCreateWidgetsRequest", &many, &[]),
+    ];
+    let declared = requirements(&[
+        requirement(2, "create", Some("requests[].parent"), None, &[]),
+        requirement(6, "link", Some("requests[].template"), None, &[]),
+        requirement(6, "charge", Some("sponsor"), None, &[]),
+    ]);
+    let methods = [("BatchCreateWidgets", LONG_RUNNING, declared)];
+    let grants = [
+        (TYPE, "create", false),
+        (TYPE, "link", false),
+        (TEAM_TYPE, "charge", false),
+    ];
+    let server = server(&methods, &messages, held(&grants));
+    let sponsor = "companies/A/teams/D";
+    let item = |parent: &str, template: &str| {
+        let parent = bytes_field(1, parent.as_bytes());
+        concat(&[parent, bytes_field(3, template.as_bytes())])
+    };
+    let good = item(TEAM, CHILD);
+    // The batch is for one team, and this is another.
+    let stray = item(OTHER_TEAM, SECOND);
+    let invalid = "InvalidArgument";
+    for (items, gone, whole, each) in [
+        (vec![&good], "", "write", "passes"),
+        (vec![&good, &stray], "", invalid, "passes InvalidArgument"),
+        (
+            vec![&good, &stray],
+            TEAM,
+            "NotFound",
+            "passes InvalidArgument",
+        ),
+        (
+            vec![&good, &stray],
+            CHILD,
+            "NotFound",
+            "passes InvalidArgument",
+        ),
+        (
+            vec![&good, &stray],
+            OTHER_TEAM,
+            "NotFound",
+            "passes NotFound",
+        ),
+        (vec![&good, &stray], SECOND, "NotFound", "passes NotFound"),
+        (vec![&good, &stray], sponsor, "NotFound", "NotFound"),
+        (vec![&stray], "", invalid, "Aborted"),
+        (vec![&stray], sponsor, "NotFound", "NotFound"),
+        (vec![], "", invalid, invalid),
+        (vec![], sponsor, "NotFound", "NotFound"),
+    ] {
+        for (partial, expected) in [(false, whole), (true, each)] {
+            let items = items.iter().map(|item| bytes_field(2, item));
+            let body = concat(&[
+                bytes_field(1, TEAM.as_bytes()),
+                items.collect::<Vec<_>>().concat(),
+                bytes_field(3, sponsor.as_bytes()),
+                int_field(4, partial.into()),
+            ]);
+            let found = answer(&server, "BatchCreateWidgets", &body, &[gone]);
+            assert_eq!(found, expected, "{gone} {partial}");
+        }
+    }
+}
+
+/// An item of a partial batch has the status that its singular method returns
+/// (§4.3). For both, whatever the request names and does not find comes before
+/// what is wrong with it.
+#[test]
+fn an_item_has_the_status_of_its_singular_method() {
+    let widget = str_field(6, ".etag.v1.Widget");
+    let one = [
+        parent_request_field(),
+        field_def("widget", 2, 11, &[widget]),
+        named(3, "template", TYPE),
+        field_def("widget_id", 4, 9, &[]),
+    ];
+    let item = str_field(6, ".etag.v1.CreateWidgetRequest");
+    let many = [
+        parent_request_field(),
+        repeated_field_def("requests", 2, 11, &[item]),
+        flag(4, "return_partial_success"),
+    ];
+    let messages = [
+        message_def("CreateWidgetRequest", &one, &[]),
+        message_def("BatchCreateWidgetsRequest", &many, &[]),
+    ];
+    let declared = |parent, template| {
+        requirements(&[
+            requirement(2, "create", Some(parent), None, &[]),
+            requirement(6, "link", Some(template), None, &[]),
+        ])
+    };
+    let methods = [
+        (
+            "CreateWidget",
+            ".etag.v1.Widget",
+            declared("parent", "template"),
+        ),
+        (
+            "BatchCreateWidgets",
+            LONG_RUNNING,
+            declared("requests[].parent", "requests[].template"),
+        ),
+    ];
+    let grants = [(TYPE, "create", false), (TYPE, "link", false)];
+    let server = server(&methods, &messages, held(&grants));
+    let request = |id: &str| {
+        concat(&[
+            bytes_field(1, TEAM.as_bytes()),
+            bytes_field(3, CHILD.as_bytes()),
+            bytes_field(4, id.as_bytes()),
+        ])
+    };
+    let good = bytes_field(2, &request("w9"));
+    for (id, gone, status) in [
+        ("w3", "", "write"),
+        ("w3", TEAM, "write"),
+        ("w3", CHILD, "write"),
+        ("a/b", "", "InvalidArgument"),
+        ("a/b", TEAM, "NotFound"),
+        ("a/b", CHILD, "NotFound"),
+    ] {
+        let single = answer(&server, "CreateWidget", &request(id), &[gone]);
+        assert_eq!(single, status, "{id} {gone}");
+        let items = [bytes_field(2, &request(id)), good.clone()].concat();
+        let body = [bytes_field(1, TEAM.as_bytes()), items, int_field(4, 1)].concat();
+        let batch = answer(&server, "BatchCreateWidgets", &body, &[gone]);
+        let item = if status == "write" { "passes" } else { status };
+        assert_eq!(batch, format!("{item} passes"), "{id} {gone}");
+    }
+}
+
 /// How a batch says that what it deletes may be missing.
 #[derive(Clone, Copy, PartialEq)]
 enum Form {
@@ -373,18 +530,36 @@ fn a_batch_delete_may_find_its_resources_gone() {
             assert_eq!(batch(false), whole);
             assert_eq!(batch(true), format!("{first} passes"));
         }
-        // An absence that is no failure leaves what is wrong with the request.
+        // So does a caller's delete that depends on nothing of the row.
         let server = deletion(
             form,
             held(&[(TYPE, "delete", false), (TYPE, "link", false)]),
         );
-        for (spares, asked, expected) in [
-            (false, vec![CHILD.to_string()], "NotFound"),
-            (true, vec![], "InvalidArgument"),
+        for (spares, gone, ends) in [
+            (true, CHILD, "nothing"),
+            (false, CHILD, "NotFound"),
+            (true, "", "delete"),
+        ] {
+            let one = delete_one(CHILD, OTHER, spares);
+            assert_eq!(answer(&server, "DeleteWidget", &one, &[gone]), ends);
+        }
+        // A resource that is missing comes before what is wrong with the
+        // request (§4.3), if its absence is a failure at all.
+        // What is missing from a valid request is the handler's to find.
+        let valid = delete_all(form, &items, true, false);
+        let found = end(&server, "BatchDeleteWidgets", &valid, &[], &[OTHER]);
+        assert_eq!(found, (vec![], "delete delete".to_string()));
+        let links = form != Form::Names;
+        for (gone, spares, fails) in [
+            (CHILD, false, true),
+            (CHILD, true, false),
+            (OTHER, false, links),
+            (OTHER, true, links),
         ] {
             let twice = delete_all(form, &[items[0], items[0]], spares, false);
-            let found = end(&server, "BatchDeleteWidgets", &twice, &[], &[CHILD]);
-            assert_eq!(found, (asked, expected.to_string()));
+            let found = answer(&server, "BatchDeleteWidgets", &twice, &[gone]);
+            let expected = ["InvalidArgument", "NotFound"][usize::from(fails)];
+            assert_eq!(found, expected, "{gone} {spares}");
         }
     }
 }
@@ -510,6 +685,76 @@ fn a_batch_delete_may_name_what_does_not_exist() {
     }
 }
 
+/// Only the resource to delete may be missing. Whether an alias leads nowhere or
+/// to what the caller may not see, a successor that is missing is reported.
+#[test]
+fn an_alias_does_not_spare_a_successor() {
+    let alias = "companies/A/teams/B/widgets/mine";
+    let mut policy = held(&[(TYPE, "link", false)]);
+    policy.assign_subject(
+        "alice",
+        permit(nm(TEAM), vec![operation_selector("delete")]),
+    );
+    let server = deletion(Form::Each, policy);
+    for lead in [unknown(alias), found(alias, CHILD)] {
+        let leads = [lead];
+        let one = delete_one(alias, SECOND, true);
+        let found = end(&server, "DeleteWidget", &one, &leads, &[SECOND]).1;
+        assert_eq!(found, "NotFound");
+        for (partial, ends) in [(false, "NotFound"), (true, "NotFound passes")] {
+            let items = [(alias, SECOND), (CHILD, OTHER)];
+            let body = delete_all(Form::Each, &items, true, partial);
+            let found = end(&server, "BatchDeleteWidgets", &body, &leads, &[SECOND]).1;
+            assert_eq!(found, ends);
+        }
+    }
+}
+
+/// An update may create what it names wherever its permission is checked, so
+/// its resource is not missed beside a hidden name.
+#[test]
+fn an_upsert_beside_a_hidden_name_may_create_its_resource() {
+    let of = |ty| str_field(6, ty);
+    let widget = field_def("widget", 1, 11, &[of(".etag.v1.Widget")]);
+    let items = repeated_field_def("requests", 1, 11, &[of(".etag.v1.UpdateWidgetRequest")]);
+    let batch = [items, flag(3, "allow_missing"), named(4, "source", TYPE)];
+    let messages = [
+        message_def(
+            "UpdateWidgetRequest",
+            &[widget, flag(3, "allow_missing")],
+            &[],
+        ),
+        message_def("BatchUpdateWidgetsRequest", &batch, &[]),
+    ];
+    // On the service root, so the items have no permission of their own.
+    let root = rec(4, &msg(&[]));
+    let declared = requirements(&[
+        requirement(3, "update", None, Some(TYPE), &[root]),
+        requirement(6, "link", Some("source"), None, &[]),
+    ]);
+    let methods = [
+        ("UpdateWidget", ".etag.v1.Widget", standard(&[])),
+        ("BatchUpdateWidgets", LONG_RUNNING, declared),
+    ];
+    let mut policy = held(&[(TYPE, "update", false)]);
+    let link = permit(nm(SECOND), vec![operation_selector("link")]);
+    policy.assign_subject("alice", link);
+    let server = server(&methods, &messages, policy);
+    let alias = "companies/A/teams/B/widgets/mine";
+    let item = update_body(CHILD, &[], None, false);
+    for (creates, lead, ends) in [
+        (false, unknown(alias), "PermissionDenied"),
+        (false, found(alias, SECOND), "PermissionDenied"),
+        (true, unknown(alias), "PermissionDenied"),
+        (true, found(alias, SECOND), "write"),
+    ] {
+        let batch = batch_update_body(std::slice::from_ref(&item), None, creates);
+        let body = concat(&[batch, bytes_field(4, alias.as_bytes())]);
+        let found = end(&server, "BatchUpdateWidgets", &body, &[lead], &[CHILD]).1;
+        assert_eq!(found, ends, "{creates}");
+    }
+}
+
 /// A name that leads to what the caller may not see changes nothing (§4.3): a
 /// call that lacks its resource ends as it would with an unknown name there.
 #[test]
@@ -564,8 +809,123 @@ fn a_missing_resource_beside_a_hidden_name_is_reported() {
             assert_eq!(end(&server, "MeetTeam", &body, &leads, &[]).1, whole);
             let (_, found) = end(&server, "MeetTeam", &body, &leads, &[TEAM]);
             assert_eq!(found, team_ends);
-            let (_, found) = end(&server, "BatchMeetTeams", &twice, &leads, &[]);
-            assert_eq!(found, whole.replace("write", "write write"));
+            let batch = |missing| end(&server, "BatchMeetTeams", &twice, &leads, missing).1;
+            assert_eq!(batch(&[]), whole.replace("write", "write write"));
+            assert_eq!(batch(&[TEAM]), team_ends);
         }
+    }
+}
+
+/// The same holds for whatever else a request names, for the parent of what it
+/// creates, and for each item of a partial batch on its own. An item of an
+/// atomic batch can also be the one that is missing beside another.
+#[test]
+fn every_missing_resource_beside_a_hidden_name_is_reported() {
+    let of = |ty: &str| str_field(6, &format!(".etag.v1.{ty}"));
+    let link = [
+        named(1, "name", TYPE),
+        named(2, "widget", TYPE),
+        named(3, "team", TEAM_TYPE),
+        flag(4, "allow_missing"),
+    ];
+    let create = [
+        parent_request_field(),
+        named(2, "template", TYPE),
+        field_def("widget", 3, 11, &[of("Widget")]),
+    ];
+    let items = repeated_field_def("requests", 1, 11, &[of("LinkWidgetRequest")]);
+    let messages = [
+        message_def("LinkWidgetRequest", &link, &[]),
+        message_def("SyncWidgetRequest", &link, &[]),
+        message_def("CreateWidgetRequest", &create, &[]),
+        message_def(
+            "BatchLinkWidgetsRequest",
+            &[items, flag(2, "return_partial_success")],
+            &[],
+        ),
+    ];
+    let links = |item: &str| {
+        let on = |class, operation, field| {
+            requirement(class, operation, Some(&format!("{item}{field}")), None, &[])
+        };
+        [
+            on(3, "update", "name"),
+            on(6, "link", "widget"),
+            on(6, "enter", "team"),
+        ]
+    };
+    let copies = requirements(&[
+        requirement(2, "create", Some("parent"), None, &[]),
+        requirement(6, "link", Some("template"), None, &[]),
+    ]);
+    let syncs = [&links("")[..], &[creation("name", "allow_missing")]].concat();
+    let widget = ".etag.v1.Widget";
+    let methods = [
+        ("LinkWidget", widget, requirements(&links(""))),
+        ("SyncWidget", widget, requirements(&syncs)),
+        ("CreateWidget", widget, copies),
+        (
+            "BatchLinkWidgets",
+            LONG_RUNNING,
+            requirements(&links("requests[].")),
+        ),
+    ];
+    let mut policy = held(&[
+        (TYPE, "update", false),
+        (TYPE, "create", false),
+        (TEAM_TYPE, "enter", false),
+    ]);
+    // An unknown name could have been this one or another.
+    let third = "companies/A/teams/B/widgets/w3";
+    let linkable = permit(nm(third), vec![operation_selector("link")]);
+    policy.assign_subject("alice", linkable);
+    let server = server(&methods, &messages, policy);
+    let alias = "companies/A/teams/B/widgets/mine";
+    let links = |widget: &str, linked: &str, team: &str| {
+        concat(&[
+            bytes_field(1, widget.as_bytes()),
+            bytes_field(2, linked.as_bytes()),
+            bytes_field(3, team.as_bytes()),
+        ])
+    };
+    let item = links(CHILD, alias, TEAM);
+    let other = links(SECOND, third, OTHER_TEAM);
+    let syncs = concat(&[item.clone(), int_field(4, 1)]);
+    let batch = |items: [&Vec<u8>; 2], partial: bool| {
+        let items = items.map(|item| bytes_field(1, item)).concat();
+        concat(&[items, int_field(2, partial.into())])
+    };
+    let copies = concat(&[
+        bytes_field(1, TEAM.as_bytes()),
+        bytes_field(2, alias.as_bytes()),
+    ]);
+    let denied = "PermissionDenied";
+    for lead in [unknown(alias), found(alias, third)] {
+        let ends = |rpc, body: &_, gone| {
+            let leads = std::slice::from_ref(&lead);
+            end(&server, rpc, body, leads, &[gone]).1
+        };
+        for gone in [CHILD, TEAM] {
+            assert_eq!(ends("LinkWidget", &item, gone), denied, "{gone}");
+            let found = ends("BatchLinkWidgets", &batch([&item, &other], true), gone);
+            assert_eq!(found, "PermissionDenied passes", "{gone}");
+        }
+        for gone in [CHILD, TEAM, SECOND, third, OTHER_TEAM] {
+            let found = ends("BatchLinkWidgets", &batch([&item, &other], false), gone);
+            assert_eq!(found, denied, "{gone}");
+        }
+        assert_eq!(ends("SyncWidget", &syncs, TEAM), denied);
+        assert_eq!(ends("CreateWidget", &copies, TEAM), denied);
+    }
+    let lead = [found(alias, third)];
+    let ends = |rpc, body: &_, gone: &[&str]| end(&server, rpc, body, &lead, gone).1;
+    assert_eq!(ends("LinkWidget", &item, &[]), "write");
+    assert_eq!(ends("SyncWidget", &syncs, &[CHILD]), "write");
+    for partial in [true, false] {
+        let found = ends("BatchLinkWidgets", &batch([&item, &item], partial), &[]);
+        assert_eq!(
+            found,
+            ["write write", "passes passes"][usize::from(partial)]
+        );
     }
 }

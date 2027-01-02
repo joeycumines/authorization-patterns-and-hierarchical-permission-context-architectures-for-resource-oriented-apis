@@ -281,11 +281,13 @@ function usable([from, at, limit], said) {
 function discover([from, limit], said) {
   const { known, frames: kept, now, maxProfile } = adviser(from), told = new Map(said.map((one) => [text(one.args[0]), one.args[1]]));
   const place = (site) => con('Name', bytes(site.join('/')), site.map((s) => bytes(s)));
+  const alike = (scope, holes) => [print(scope), ...holes.map(print).sort()].join();
   return ordered(listable(known, limit, now).map(([name, needs]) => [name, needs.map((r, i) => {
     const stated = told.get(name)?.[i]?.args[1] ?? [];
     const regions = new Map(M.usableRegions(kept, known.model.domains, r.key, { now, maxProfile }).map((one) => {
-      const like = stated.find((s) => print(s.args[0]) === print(place(one.path)));
-      const region = con('Region', place(one.path), ordered(one.holes.map(place), like?.args[1]));
+      const scope = place(one.path), holes = one.holes.map(place);
+      const like = stated.find(({ args }) => alike(...args) === alike(scope, holes));
+      const region = con('Region', scope, ordered(holes, like?.args[1]));
       return [print(region), region];
     }));
     return con('Coverage', bytes(r.key), ordered([...regions.values()], stated));

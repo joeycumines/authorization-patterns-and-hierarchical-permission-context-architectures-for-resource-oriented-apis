@@ -70,15 +70,14 @@ def ItemInvalidStatus (domain : Str) : server.Status :=
 
 def AfterItemScreen (s : server.Server) (m : descriptor.Method) (region : Option domain.Pattern) (item : request.Item)
     (a : server.Authority) (domain key : Str) : Option server.Status → Prop :=
-  Pick (ItemUnbound item)
-    (Pick (ReportsUnbindable region item a.rules.val (Boundaries s))
-      (· = some (ItemInvalidStatus domain))
-      (fun out => ∃ status, UnbindableDenial domain key item.checks.val status ∧ out = some status))
+  Pick (ItemUnbound item ∧ ¬ ReportsUnbindable region item a.rules.val (Boundaries s))
+    (fun out => ∃ status, UnbindableDenial domain key item.checks.val status ∧ out = some status)
     (Pick (ItemMissing m item) (· = some (Handler.absent domain))
-      (Pick (item.invalid = true) (· = some (ItemInvalidStatus domain)) (· = none)))
+      (Pick (item.invalid = true ∨ ItemUnbound item) (· = some (ItemInvalidStatus domain)) (· = none)))
 
 /-- The first decisive static denial wins. Only when every check passes
-screening can an item's binding, absence, or validity be reported. -/
+screening can an item's binding, absence, or validity be reported. A name of it
+that leads nowhere comes before whatever is wrong with it. -/
 def ItemStatus (s : server.Server) (m : descriptor.Method) (region : Option domain.Pattern)
     (item : request.Item) (a : server.Authority) (domain key : Str) (out : Option server.Status) : Prop :=
   (∃ status, Screening s m item.checks a domain true (some status) ∧ out = some status) ∨
@@ -96,27 +95,42 @@ theorem item_status (s : server.Server) (m : descriptor.Method) (region : Option
   | none =>
     refine Gives.same (Q := AfterItemScreen s m region item a domain key) ?_ (by intro; simp [ItemStatus, only])
     obtain ⟨unbound, check, bindable⟩ := item_unbound item
+    obtain ⟨missing, lookup, absent⟩ := item_missing m item
+    have invalid : server.Status.invalid_argument domain = .ok (ItemInvalidStatus domain) := rfl
+    have rest (told : ¬ (ItemUnbound item ∧ ¬ ReportsUnbindable region item a.rules.val (Boundaries s))) :
+        Gives Eq (do
+          let b ← server.item_missing m item
+          if b then do
+            let s1 ← alloc.string.String.deref domain
+            let s2 ← server.Status.not_found s1
+            Result.ok (some s2)
+          else if item.invalid then do
+            let s1 ← alloc.string.String.deref domain
+            let s2 ← server.Status.invalid_argument s1
+            Result.ok (some s2)
+          else if unbound then do
+            let s1 ← alloc.string.String.deref domain
+            let s2 ← server.Status.invalid_argument s1
+            Result.ok (some s2)
+          else Result.ok none) (AfterItemScreen s m region item a domain key) := by
+      unfold AfterItemScreen
+      rw [pick_false told]
+      cases missing <;> cases bad : item.invalid <;> cases unbound <;>
+        simp only [bind_ok, Bool.false_eq_true, ite_false, ite_true, lookup,
+          alloc.string.String.deref, alloc.string.String.as_str, Handler.missing, invalid] <;>
+        exact (ret rfl).same (by intro; simp [Pick, ← bindable, ← absent])
     rw [check, bind_ok]
     cases unbound with
+    | false => exact rest fun h => Bool.noConfusion (bindable.mpr h.1)
     | true =>
       obtain ⟨report, probe, disclosed⟩ := may_report_unbindable region item a.rules (Boundaries s)
       simp only [ite_true, boundaries_for, bind_ok, probe]
       cases report with
-      | true =>
-        have invalid : server.Status.invalid_argument domain = .ok (ItemInvalidStatus domain) := rfl
-        simp only [ite_true, alloc.string.String.deref, alloc.string.String.as_str, bind_ok, invalid]
-        exact (ret rfl).same (by intro; simp [AfterItemScreen, Pick, ← bindable, ← disclosed])
+      | true => exact rest fun h => h.2 (disclosed.mp rfl)
       | false =>
         obtain ⟨status, _, stop, rfl, result⟩ := unbindable_denial domain key item.checks.val keySize inputs
         simp only [Bool.false_eq_true, ite_false, iter_eq_ok, bind_ok, stop]
         exact (ret rfl).same (by intro; simp [AfterItemScreen, Pick, ← bindable, ← disclosed, result])
-    | false =>
-      obtain ⟨missing, lookup, absent⟩ := item_missing m item
-      have invalid : server.Status.invalid_argument domain = .ok (ItemInvalidStatus domain) := rfl
-      cases missing <;> cases bad : item.invalid <;>
-        simp only [bind_ok, Bool.false_eq_true, ite_false, ite_true, lookup,
-          alloc.string.String.deref, alloc.string.String.as_str, Handler.missing, invalid] <;>
-        exact (ret rfl).same (by intro; simp [AfterItemScreen, Pick, ← bindable, ← absent, bad])
 
 #print axioms batch_denial
 #print axioms item_status

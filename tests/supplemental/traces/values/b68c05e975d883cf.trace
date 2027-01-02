@@ -1,0 +1,6 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic InvalidFeature (Place "a" []))
+= (Diagnostic InvalidFeature (Place "a" []))
+descriptor::RegistrationError::Clone::clone InvalidFeature
+= InvalidFeature
+context::Group::Clone::clone (Group (Resource (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) 1 Deny [])
+= (Group (Resource (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) 1 Deny [])

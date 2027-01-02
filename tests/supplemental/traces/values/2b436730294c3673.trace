@@ -1,0 +1,4 @@
+context::Group::Clone::clone (Group (Resource (Name "other/x" ["other" "x"])) 1 Conditional [Root Root])
+= (Group (Resource (Name "other/x" ["other" "x"])) 1 Conditional [Root Root])
+context::Group::Clone::clone (Group (Collection (Name "" [])) 1 Allow [])
+= (Group (Collection (Name "" [])) 1 Allow [])

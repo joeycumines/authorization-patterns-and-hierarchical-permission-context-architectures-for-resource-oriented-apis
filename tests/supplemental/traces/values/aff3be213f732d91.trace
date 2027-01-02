@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic InvalidImport (Place "a" []))
+= (Diagnostic InvalidImport (Place "a" []))

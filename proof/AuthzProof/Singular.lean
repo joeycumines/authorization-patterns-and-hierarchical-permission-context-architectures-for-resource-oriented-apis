@@ -160,7 +160,7 @@ theorem singular {a cost p} (base : BeforeEffects a cost p)
       refine known test (pick_iff iff (fun _ => known (nameClone _) (known (base.push _) (ret rfl)))
         (fun _ => ?_))
       refine known (proposed _ _) (known (base.push _) ?_)
-      refine bind_fact (membership (Sole p (Proposed n p.kind)) m n lead diag space base.opened) (fun state placed => ?_)
+      refine bind_fact (membership (p := Sole p (Proposed n p.kind)) m n lead diag base.queue (by omega) base.opened) (fun state placed => ?_)
       have kept := placed.keeps (a := a) (slots := 0) (cost := cost) base.queue
       have count := kept.1.size
       exact known rfl (destination state s.store.catalog m (.Concrete n) _ _ none size inputs

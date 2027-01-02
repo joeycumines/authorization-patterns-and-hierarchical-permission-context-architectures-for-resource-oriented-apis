@@ -1,0 +1,6 @@
+policy::expand::PolicyError::Display::fmt MissingHandler []
+= (pair (Ok unit) ["a required policy, predicate or RPC handler is missing"])
+client::Receipt::Clone::clone (Cleared Expired)
+= (Cleared Expired)
+client::Receipt::Clone::clone (Rejected Malformed)
+= (Rejected Malformed)

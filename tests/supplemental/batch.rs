@@ -193,39 +193,6 @@ fn an_invalid_batch_does_not_ask_for_what_it_creates() {
     }
 }
 
-/// Whether the parent of what a batch creates is there is for the handler to
-/// find out, as for a Create, also if the batch needs another permission on it.
-#[test]
-fn an_invalid_batch_does_not_ask_for_the_parent_of_what_it_creates() {
-    let widget = field_def("widget", 2, 11, &[str_field(6, ".etag.v1.Widget")]);
-    let one = [parent_request_field(), widget];
-    let item = str_field(6, ".etag.v1.CreateWidgetRequest");
-    let items = repeated_field_def("requests", 2, 11, &[item]);
-    let catalog = api(
-        "BatchCreateWidgets",
-        requirements(&[
-            requirement(2, "create", Some("requests[].parent"), None, &[]),
-            requirement(6, "fill", Some("parent"), None, &[]),
-        ]),
-        ".google.longrunning.Operation",
-        false,
-        &[
-            message_def("CreateWidgetRequest", &one, &[]),
-            message_def(
-                "BatchCreateWidgetsRequest",
-                &[parent_request_field(), items],
-                &[],
-            ),
-        ],
-    );
-    let server = server_with(catalog, holding(Name::root(), &["create", "fill"]));
-    let rpc = "etag.v1.WidgetService/BatchCreateWidgets";
-    let elsewhere = bytes_field(1, b"companies/A/teams/C");
-    let body = parented(TEAM, &[elsewhere]);
-    let (asked, code) = lacking(&server, rpc, &body, &[]);
-    assert_eq!((asked, code), (Vec::new(), Code::InvalidArgument));
-}
-
 #[test]
 fn an_empty_batch_without_a_parent_is_denied() {
     let server = server_with(suite_catalog(), viewer_policy(Name::root()));
@@ -1521,19 +1488,25 @@ fn a_chosen_id_that_cannot_be_created_fails_its_batch_or_only_its_item() {
     assert_eq!(code(&holder, rpc, body(&["a", "b"], false)), None);
 }
 
-fn finish_partial(step: Step) -> authz::server::Ready {
-    let Step::Pending(pending) = step else {
-        panic!("partial results must be acknowledged")
-    };
-    assert!(pending.batch_failures().is_some());
-    pending
-        .resume(authz::server::Evidence::Batch {
-            revision: "r1".into(),
-            failures: vec![],
-        })
-        .unwrap()
-        .require_ready()
-        .unwrap()
+/// The outcome of a partial batch whose rows are all there, if its handler
+/// reports no failure.
+fn finish_partial(mut step: Step) -> authz::server::Ready {
+    loop {
+        let Step::Pending(pending) = step else {
+            panic!("partial results must be acknowledged")
+        };
+        let evidence = if let Obligation::Read(demand) = pending.obligation() {
+            let there = authz::server::Presence::Member(Facts::unknown());
+            authz::server::Evidence::Row(observation(demand.target(), "r1", there))
+        } else {
+            assert!(pending.batch_failures().is_some());
+            let failures = vec![];
+            let revision = "r1".into();
+            let evidence = authz::server::Evidence::Batch { revision, failures };
+            return pending.resume(evidence).unwrap().require_ready().unwrap();
+        };
+        step = pending.resume(evidence).unwrap();
+    }
 }
 
 /// An AIP `BatchGetWidgets` over `names`, with a top-level parent.

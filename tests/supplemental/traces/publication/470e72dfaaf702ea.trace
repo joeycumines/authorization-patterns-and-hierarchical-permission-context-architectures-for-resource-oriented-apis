@@ -1,0 +1,32 @@
+descriptor::Catalog::interpret @"edition.pb" "wire.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [(Role "viewer" [(Selector Any (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "wire.example/Widget") (Class Read))])))] [] [] [] [] []) (Indexed ScopedClaims none)
+= (Ok #1)
+server::Server::register #1 (Handlers [] [] [] [] [] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #3)
+server::Caller::new (CallerIdentity "alice" "alice/s1")
+= (Ok #4)
+server::Server::replace_policy !2 (Policy [(Role "viewer" [(Selector (Exact "wire.example/Widget") (Class Read))]) (Role "editor" [(Selector Any (Class Read))])] [(Assignment (Subject "alice") (policy::Grant::when (policy::Grant::permit (Name "" []) (Roles ["viewer"])) "owner")) (Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector (Exact "wire.example/Widget") (Class Update))]))) (Assignment (Subject "alice") (policy::Grant::when (policy::Grant::permit (Name "widgets/C" ["widgets" "C"]) (Selectors [(Selector (Exact "wire.example/Widget") (Class Read)) (Selector (Exact "wire.example/Widget") (Class Read)) (Selector (Exact "wire.example/Widget") (Class Read))])) "owner")) (Assignment (Subject "alice") (policy::Grant::permit (Name "widgets/A" ["widgets" "A"]) (Roles ["viewer"]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Roles ["viewer"])))] [] [] [] [] [])
+= (Ok 1)
+&server::Server::pin #2 #3 "r1"
+= (Ok (Pin [] "r1"))
+server::Pin::cache_keys (server::Server::pin #2 #3 "r1") (Query "wire.example" [(Name "" [])] GrantShaped none) (Snapshot (freshness::Source::current_at "v1:a:1:2" (Revision "a" 1 2)) (Timestamp 200 0) (Timestamp 300 0)) [] "(server::Caller::new (CallerIdentity \"alice\" \"alice\"))"
+= ["proof/2:1:12:wire.example66:\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"8:v1:a:1:25:alice66:\"d61f5d6544b98224707406cad371b977897ff77e2683edc6535f220f19ed3877\"54:(server::Caller::new (CallerIdentity \"alice\" \"alice\"))g0:"]
+server::Pin::query_with_aliases (server::Server::pin #2 #3 "r1") (Query "wire.example" [(Name "" [])] GrantShaped none) (Snapshot (freshness::Source::current_at "v1:a:1:2" (Revision "a" 1 2)) (Timestamp 200 0) (Timestamp 300 0)) []
+= (Ok (new #5 (QueryOutput (Response (Stamp "wire.example" "\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"" "alice/s1" "v1:a:1:2" (Timestamp 200 0)) GrantShaped [(KeySet 1 ["widgets.get"])] [(Context (Name "" []) [(Name "" [])] [(Group (Resource (Name "widgets/A" ["widgets" "A"])) 1 Allow [])] false)] 0) [])))
+server::Pin::query_permission_contexts (server::Server::pin #2 #3 "r1") (Query "wire.example" [(Name "" [])] GrantShaped none) (Snapshot (freshness::Source::current_at "v1:a:1:2" (Revision "a" 1 2)) (Timestamp 200 0) (Timestamp 300 0))
+= (Ok (new #6 (QueryOutput (Response (Stamp "wire.example" "\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"" "alice/s1" "v1:a:1:2" (Timestamp 200 0)) GrantShaped [(KeySet 1 ["widgets.get"])] [(Context (Name "" []) [(Name "" [])] [(Group (Resource (Name "widgets/A" ["widgets" "A"])) 1 Allow [])] false)] 0) [])))
+server::Server::query_permission_contexts #2 #3 (Query "wire.example" [(Name "" [])] GrantShaped none) (Snapshot (freshness::Source::current_at "v1:a:1:2" (Revision "a" 1 2)) (Timestamp 200 0) (Timestamp 300 0))
+= (Ok (new #7 (QueryOutput (Response (Stamp "wire.example" "\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"" "alice/s1" "v1:a:1:2" (Timestamp 200 0)) GrantShaped [(KeySet 1 ["widgets.get"])] [(Context (Name "" []) [(Name "" [])] [(Group (Resource (Name "widgets/A" ["widgets" "A"])) 1 Allow [])] false)] 0) [])))
+context::Snapshot::expires (Snapshot (freshness::Source::current_at "v1:a:1:2" (Revision "a" 1 2)) (Timestamp 200 0) (Timestamp 300 0))
+= (Timestamp 200 0)
+server::Pin::query_with_proofs (server::Server::pin #2 #3 "r1") (Query "wire.example" [(Name "" [])] GrantShaped none) (Snapshot (freshness::Source::current_at "v1:a:1:2" (Revision "a" 1 2)) (Timestamp 200 0) (Timestamp 300 0)) [] (Reuse "(server::Caller::new (CallerIdentity \"alice\" \"alice\"))" [] (Timestamp 50 0))
+= (Ok (new #8 (QueryOutput (Response (Stamp "wire.example" "\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"" "alice/s1" "v1:a:1:2" (Timestamp 200 0)) GrantShaped [(KeySet 1 ["widgets.get"])] [(Context (Name "" []) [(Name "" [])] [(Group (Resource (Name "widgets/A" ["widgets" "A"])) 1 Allow [])] false)] 0) [])))
+server::QueryOutput::shared_proofs #8
+= [(new #9 (SharedProof "proof/2:1:12:wire.example66:\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"8:v1:a:1:25:alice66:\"d61f5d6544b98224707406cad371b977897ff77e2683edc6535f220f19ed3877\"54:(server::Caller::new (CallerIdentity \"alice\" \"alice\"))g0:" (Timestamp 200 0)))]
+server::cache::SharedProof::Clone::clone #9
+= (new #10 (SharedProof "proof/2:1:12:wire.example66:\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"8:v1:a:1:25:alice66:\"d61f5d6544b98224707406cad371b977897ff77e2683edc6535f220f19ed3877\"54:(server::Caller::new (CallerIdentity \"alice\" \"alice\"))g0:" (Timestamp 200 0)))
+server::QueryOutput::into_parts #8
+= (pair (Response (Stamp "wire.example" "\"1e1fc1943c41b20a1183ece7070871bbe4441cc57c28efe77d8547f418689d9a\"" "alice/s1" "v1:a:1:2" (Timestamp 200 0)) GrantShaped [(KeySet 1 ["widgets.get"])] [(Context (Name "" []) [(Name "" [])] [(Group (Resource (Name "widgets/A" ["widgets" "A"])) 1 Allow [])] false)] 0) [])

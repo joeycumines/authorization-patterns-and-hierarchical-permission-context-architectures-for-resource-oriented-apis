@@ -141,39 +141,6 @@ private theorem batch_refusal (p : Pending) : ∃ o, Pending.batch_refusal p = .
     · have none_ : p.verdict.reason = none := Classical.byContradiction fun ne => h ⟨veiled, ne⟩
       simp [verdict_is_concealed, veiled, verdict_cause, none_, core.option.Option.as_ref]
 
-/-- An atomic batch has one answer for all its requests. Where one lacks its row and another uses a name whose target the caller may not see, that
-    answer must not be about the missing row: a name that leads nowhere would have refused the batch. A row that can be gone already is not lacking. -/
-def Conceals (p : Pending) : Prop :=
-  p.partial = false ∧ (p.verdict.absent = true ∨ ∃ v ∈ p.verdicts.val, v.absent = true ∧ v.spares = false) ∧
-    (p.verdict.concealed = true ∨ ∃ v ∈ p.verdicts.val, v.concealed = true)
-
-private theorem conceals_absence (p : Pending) : Tests (Pending.conceals_absence p) (Conceals p) := by
-  have walk : ∀ (vs : List server.verdict.Verdict) (absent concealed : Bool),
-      iterate (fun t : core.slice.iter.Iter server.verdict.Verdict × Bool × Bool => Pending.conceals_absence_loop.body t.1 t.2.1 t.2.2)
-        (vs.length + 1) (⟨vs⟩, absent, concealed) =
-      .ok (absent || vs.any (fun v => v.absent && !v.spares), concealed || vs.any (·.concealed)) := by
-    intro vs
-    induction vs with
-    | nil => intro absent concealed; rw [SchemaRules.iterate_done (y := (absent, concealed)) rfl]; simp
-    | cons v vs ih =>
-      intro absent concealed
-      rw [List.length_cons, SchemaRules.iterate_step (x' := (⟨vs⟩, absent || v.absent && !v.spares, concealed || v.concealed)) (by
-        obtain ⟨spares, _, gone, _, _⟩ := v
-        cases absent <;> cases concealed <;> cases gone <;> rfl), ih]
-      simp [Bool.or_assoc]
-  have seen : ∀ (b : Bool) (f : server.verdict.Verdict → Bool), (b || p.verdicts.val.any f) = true ↔ b = true ∨ ∃ v ∈ p.verdicts.val, f v = true := by simp
-  unfold Pending.conceals_absence Conceals
-  cases whole : p.partial with
-  | true => exact ⟨false, by simp, by simp⟩
-  | false =>
-    refine ⟨(p.verdict.absent || p.verdicts.val.any (fun v => v.absent && !v.spares)) && (p.verdict.concealed || p.verdicts.val.any (·.concealed)), ?_, ?_⟩
-    · have found : Pending.conceals_absence_loop ⟨p.verdicts.val⟩ p.verdict.absent p.verdict.concealed =
-          .ok (p.verdict.absent || p.verdicts.val.any (fun v => v.absent && !v.spares), p.verdict.concealed || p.verdicts.val.any (·.concealed)) :=
-        walk p.verdicts.val _ _
-      simp only [Bool.false_eq_true, ite_false, verdict_is_absent, verdict_is_concealed, Vec.deref_eq, core.slice.Slice.iter, bind_ok, found]
-      cases p.verdict.absent || p.verdicts.val.any (fun v => v.absent && !v.spares) <;> rfl
-    · rw [Bool.and_eq_true, seen, seen]; simp
-
 def AllFailedStatus (p : Pending) (s : server.Status) : Prop :=
   ∃ entries, s = ⟨.AllFailed p.all_failed entries, p.domain, Vec.new _⟩ ∧
     Handler.Indexed 0 p.statuses.val entries.val
@@ -219,6 +186,38 @@ theorem lacks_resource (p : Pending) : Tests (Pending.lacks_resource p) (Missed 
     | false =>
       obtain ⟨b, run, means⟩ := lacks_item (Vec.deref p.statuses)
       exact ⟨b, run, by simpa using means⟩
+
+/-- An atomic batch has one answer for all its requests. Where one lacks its row and another uses a name whose target the caller may not see, that
+    answer must not be about the missing row: a name that leads nowhere would have refused the batch. -/
+def Conceals (p : Pending) : Prop :=
+  p.partial = false ∧ Missed p ∧ (p.verdict.concealed = true ∨ ∃ v ∈ p.verdicts.val, v.concealed = true)
+
+private theorem conceals_absence (p : Pending) : Tests (Pending.conceals_absence p) (Conceals p) := by
+  unfold Pending.conceals_absence Conceals
+  cases whole : p.partial with
+  | true => exact ⟨false, by simp, by simp⟩
+  | false =>
+    obtain ⟨b, run, means⟩ := lacks_resource p
+    cases b with
+    | false => exact ⟨false, by simp [run], by simp [← means]⟩
+    | true =>
+      have scan (vs : List server.verdict.Verdict) :
+          Tests (iterate (fun it => Pending.conceals_absence_loop.body p.verdict it) (vs.length + 1) ⟨vs⟩)
+            (p.verdict.concealed = true ∨ ∃ v ∈ vs, v.concealed = true) := by
+        induction vs with
+        | nil => exact ⟨p.verdict.concealed, SchemaRules.iterate_done rfl, by simp⟩
+        | cons v vs ih =>
+          cases veiled : v.concealed with
+          | true =>
+            exact ⟨true, SchemaRules.iterate_done (by simp [Pending.conceals_absence_loop.body,
+              core.slice.iter.IteratorSliceIter.next_cons, verdict_is_concealed, veiled]), by simp [veiled]⟩
+          | false =>
+            rw [List.length_cons, SchemaRules.iterate_step (x' := ⟨vs⟩) (by simp [Pending.conceals_absence_loop.body,
+              core.slice.iter.IteratorSliceIter.next_cons, verdict_is_concealed, veiled])]
+            exact ih.same (by simp [veiled])
+      obtain ⟨c, found, says⟩ := scan p.verdicts.val
+      have found : Pending.conceals_absence_loop ⟨p.verdicts.val⟩ p.verdict = .ok c := found
+      exact ⟨c, by simp [run, found, core.slice.Slice.iter], by simp [← means, says]⟩
 
 /-- §4.3. Validation is reported once nothing is left to authorize. A missing resource is reported before anything that
     is wrong with the request. -/

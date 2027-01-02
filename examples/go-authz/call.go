@@ -33,6 +33,9 @@ type Call struct {
 	// refused: the items of the batch are denied, unless the operation is
 	// denied for a reason of its own.
 	refused bool
+	// wrong: the whole request is refused if it is authorized and all that it
+	// names exists.
+	wrong   bool
 	settled bool
 }
 
@@ -126,7 +129,9 @@ func (c *Call) Taken(ctx context.Context, row Row) error {
 // units returns the whole operation as an item, and then the items.
 func (c *Call) units() []*item {
 	p := c.plan
-	whole := &item{checks: p.checks, place: p.place, named: p.place.kind != unbound, id: p.id, upsert: p.upsert}
+	whole := &item{
+		checks: p.checks, place: p.place, named: p.place.kind != unbound, id: p.id, upsert: p.upsert, spares: p.spares,
+	}
 	return append([]*item{whole}, p.items...)
 }
 

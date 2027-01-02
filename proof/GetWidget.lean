@@ -70,8 +70,10 @@ def denial : server.Status :=
 def plan : request.Plan :=
   ⟨⟨[⟨⟨key,widgetType,t%"get",.Read,false⟩,.Resource t%"name",key,child.path,false,false,.Concrete child,none⟩],by decide⟩,
     ⟨[],by decide⟩,t%"",⟨[],by decide⟩,none,none,some (.Concrete child),false,none,false,false,false,false⟩
+/-- The permit is unconditional, so the row only has to be there. -/
 def task : server.flow.Task :=
-  ⟨.Read ⟨child,⟨[],by decide⟩,⟨[],by decide⟩⟩,denial,⟨[],by decide⟩,.CheckOnly,⟨[],by decide⟩,true⟩
+  ⟨.Read ⟨child,⟨[],by decide⟩,⟨[],by decide⟩⟩,denial,
+    ⟨[⟨t%"",denial,none,⟨3,by decide⟩,⟨0,by decide⟩,false,true,.Subject⟩],by change 1 < UScalarTy.Usize.size; decide⟩,.CheckOnly,⟨[],by decide⟩⟩
 def pending : server.flow.Step :=
   .Pending ⟨t%"r42",t%"alice/1",t%"widgets.example",⟨[],by decide⟩,⟨[rule],by decide⟩,⟨[],by decide⟩,
     .FailClosed,some plan,⟨[task],by decide⟩,⟨0,by decide⟩,⟨[.Read child],by decide⟩,⟨[],by decide⟩,⟨false,false,false,false,none⟩,⟨[],by decide⟩,

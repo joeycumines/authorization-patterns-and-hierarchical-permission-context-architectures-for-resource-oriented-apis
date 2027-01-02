@@ -12,7 +12,8 @@ import (
 
 // screen returns the refusal that no row can change, if there is one.
 func (c *Call) screen() *Error {
-	p := c.plan
+	p, shape := c.plan, c.method.Shape
+	c.wrong = p.invalid || p.blank != nil || shape != nil && !shape.Binding.PerItem && p.place.kind == unbound
 	if !c.isBatch() && len(p.checks) == 0 {
 		return c.engine.Deny(c.method.primary(), "")
 	}
@@ -29,6 +30,7 @@ func (c *Call) screen() *Error {
 		err := c.screenItem(it)
 		c.screened = append(c.screened, err)
 		c.refused = c.refused || !p.partial && isDenial(err)
+		c.wrong = c.wrong || !p.partial && isInvalid(err)
 	}
 	if c.refused && !slices.ContainsFunc(p.checks, c.isOpen) {
 		return c.batchDenial()
@@ -37,6 +39,8 @@ func (c *Call) screen() *Error {
 }
 
 func isDenial(err *Error) bool { return err != nil && err.Code == codes.PermissionDenied }
+
+func isInvalid(err *Error) bool { return err != nil && err.Code == codes.InvalidArgument }
 
 // denies reports whether the request and the policy settle a check against
 // the caller.
@@ -180,10 +184,65 @@ func (c *Call) primaryOf(checks []check) *Error {
 	return c.engine.Deny(key, "")
 }
 
-// evidence is what the storage says about the names of a request.
+// evidence is what the storage says about the names of a request. The zero
+// value says nothing.
 type evidence struct {
 	rows    map[Name]Row
 	matches map[string][]Row
+}
+
+func (e *evidence) lacks(name Name) bool {
+	_, exists := e.rows[name]
+	return e.rows != nil && !exists
+}
+
+// subject is a resource that has to exist.
+type subject struct {
+	name Name
+	// addressed: it is what the method or the item is about.
+	addressed bool
+}
+
+// subjects returns what has to exist for a unit of [Call.units]. It is all that
+// the unit names if the engine ends it, since a missing resource comes before
+// whatever else is wrong (§4.3). Otherwise it is what the unit acts on, and the
+// handler finds out about the rest.
+func (c *Call) subjects(i int, unit *item) []subject {
+	var found []subject
+	creates, p := c.creates(unit), c.plan
+	if name, ok := c.member(unit); ok && !creates {
+		found = append(found, subject{name, true})
+	}
+	isEnd := c.wrong
+	if p.partial {
+		// The handler answers only for its items.
+		isEnd = i == 0 || isInvalid(c.screened[i-1])
+	}
+	if !isEnd {
+		return found
+	}
+	add := func(at place, addressed bool) {
+		if at.kind == single && c.engine.in.declares(at.name) {
+			found = append(found, subject{at.name, addressed})
+		}
+	}
+	if !creates {
+		add(unit.place, true)
+	}
+	for j := range unit.checks {
+		k := &unit.checks[j]
+		addressed := c.isAddressed(k) && k.target.Kind == OnResource
+		if k.target.Kind == OnResource && k.permission.Class == Create || creates && addressed {
+			continue
+		}
+		add(k.place, addressed)
+	}
+	// Whether the parent exists is only for a caller who holds all that the
+	// batch needs anywhere under it.
+	if i == 0 && !p.partial && p.parent != nil && !slices.ContainsFunc(p.items, func(it *item) bool { return !c.mayReport(it) }) {
+		add(p.parent.place, true)
+	}
+	return found
 }
 
 // member returns the row that a unit is about, if the call needs it to exist.
@@ -261,8 +320,8 @@ func (c *Call) read(ctx context.Context, rows Rows) (*evidence, error) {
 		if i > 0 && isDenial(c.screened[i-1]) {
 			continue
 		}
-		if name, ok := c.member(unit); ok {
-			needed[name] = true
+		for _, s := range c.subjects(i, unit) {
+			needed[s.name] = true
 		}
 		for j := range unit.checks {
 			k := &unit.checks[j]
@@ -309,17 +368,14 @@ func (c *Call) read(ctx context.Context, rows Rows) (*evidence, error) {
 func (c *Call) conclude(ctx context.Context, found *evidence) error {
 	p := c.plan
 	units := c.units()
-	whole := c.judge(ctx, units[0], found)
+	whole := c.judge(ctx, 0, units[0], found)
 	if whole.denial != nil {
 		return whole.denial
 	}
 	if c.refused {
 		return c.batchDenial()
 	}
-	missing, invalid := whole.missing, p.invalid || p.blank != nil
-	if c.method.Shape != nil && !c.method.Shape.Binding.PerItem && p.place.kind == unbound {
-		invalid = true
-	}
+	missing := whole.missing
 	failed := map[int]*Error{}
 	for i, unit := range units[1:] {
 		err := c.screened[i]
@@ -327,7 +383,7 @@ func (c *Call) conclude(ctx context.Context, found *evidence) error {
 			failed[i] = err
 			continue
 		}
-		switch v := c.judge(ctx, unit, found); {
+		switch v := c.judge(ctx, i+1, unit, found); {
 		case v.denial != nil:
 			err = v.denial
 		case v.missing:
@@ -342,7 +398,6 @@ func (c *Call) conclude(ctx context.Context, found *evidence) error {
 				return c.batchDenial()
 			}
 			missing = missing || err.Code == codes.NotFound
-			invalid = invalid || err.Code == codes.InvalidArgument
 		}
 	}
 	switch {
@@ -352,7 +407,7 @@ func (c *Call) conclude(ctx context.Context, found *evidence) error {
 		// The operation fails with this error, and the call succeeds.
 		c.failed, c.settled = failed, true
 		return c.engine.allFailed(c.method.Batch, failed)
-	case invalid:
+	case c.wrong:
 		return c.engine.Fail(codes.InvalidArgument)
 	}
 	c.failed, c.settled = failed, true
@@ -377,17 +432,15 @@ const (
 	matched
 )
 
-// judge decides the open checks of a unit.
-func (c *Call) judge(ctx context.Context, unit *item, found *evidence) verdict {
-	j := &judge{call: c, unit: unit, found: found, creates: c.creates(unit), group: matched + 1}
-	name, isMember := c.member(unit)
+// judge decides the open checks of a unit, and whether what it needs exists.
+func (c *Call) judge(ctx context.Context, unit int, of *item, found *evidence) verdict {
+	j := &judge{call: c, unit: of, found: found, creates: c.creates(of), group: matched + 1}
 	place, hasPlace := j.addressedRow()
-	for i := range unit.checks {
-		k := &unit.checks[i]
+	for i := range of.checks {
+		k := &of.checks[i]
 		if !c.isOpen(*k) {
 			continue
 		}
-		isMember = isMember && (k.place.kind != single || k.place.name != name)
 		switch {
 		case k.place.kind == single:
 			j.row(i, k, hasPlace && place == k.place.name)
@@ -402,8 +455,10 @@ func (c *Call) judge(ctx context.Context, unit *item, found *evidence) verdict {
 			j.wildcard(ctx, i, k)
 		}
 	}
-	if _, exists := found.rows[name]; isMember && !exists && !j.creates {
-		j.lose(true)
+	for _, s := range c.subjects(unit, of) {
+		if found.lacks(s.name) {
+			j.lack(s.addressed)
+		}
 	}
 	if j.refused {
 		return verdict{denial: j.cause}
@@ -541,9 +596,10 @@ func (j *judge) lose(addressed bool) {
 		j.refused = true
 		return
 	}
-	shape := j.call.method.Shape
-	if addressed && shape != nil && shape.Operation == OpDelete && j.call.plan.spares {
-		return
-	}
-	j.missing = true
+	j.lack(addressed)
+}
+
+// lack: the caller may learn that a row is missing.
+func (j *judge) lack(addressed bool) {
+	j.missing = j.missing || !addressed || !j.unit.spares
 }

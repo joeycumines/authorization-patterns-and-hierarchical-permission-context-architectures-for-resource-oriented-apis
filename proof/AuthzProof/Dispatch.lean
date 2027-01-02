@@ -188,7 +188,7 @@ theorem deferred (phased : Bool) (plan : request.Plan) (s : server.Server) (a : 
     cases plan.items.val <;> rfl
 
 def TaskFor (work : server.Obligation) (diagnostic : server.Status) : server.flow.Task :=
-  ⟨work,diagnostic,alloc.vec.Vec.new _,.CheckOnly,alloc.vec.Vec.new _,false⟩
+  ⟨work,diagnostic,alloc.vec.Vec.new _,.CheckOnly,alloc.vec.Vec.new _⟩
 
 def PolicyWork (a : server.Authority) (domain : Str) (work : server.Obligation) (s : server.Status) : Step :=
   .Pending { Initial a domain .Read .FailClosed with

@@ -91,11 +91,7 @@ theorem Reported.steady {p q : Pending} (h : Reported p q) : Steady p q := by
 theorem Judged.steady {p q : Pending} (h : Judged p q) : Steady p q := h.reported.steady
 
 private theorem row_steady {t row p q} (h : ObservesRow t row p q) : Steady p q := by
-  obtain ⟨seen, walk, last⟩ := h
-  have first : Steady p seen := walk.rel Steady.refl .trans fun h => h.reported.steady
-  rcases last with ⟨_, h⟩ | ⟨_, rfl⟩
-  · exact first.trans h.reported.steady
-  · exact first
+  exact h.rel Steady.refl .trans fun h => h.reported.steady
 
 private theorem fills_steady {t p n q} (h : Fills t p n (.Ok (), q)) : Steady p q := by
   rcases h with ⟨_, ⟨_, eq⟩ | ⟨_, eq⟩⟩ | ⟨_, eq⟩ <;> cases eq <;> exact ⟨rfl, rfl, rfl⟩

@@ -1,0 +1,4 @@
+policy::ScopedCeiling::Clone::clone (ScopedCeiling (Name "" []) Unrestricted)
+= (ScopedCeiling (Name "" []) Unrestricted)
+descriptor::register::module::Module::Clone::clone (Module [(Api none [])] [] [(ModuleRpc "a" true (Other 3) (Place "a" []))])
+= (Module [(Api none [])] [] [(ModuleRpc "a" true (Other 3) (Place "a" []))])

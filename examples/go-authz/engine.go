@@ -73,7 +73,7 @@ func WithPredicates(names ...string) *PredicatesOption { return &PredicatesOptio
 // WithSettling names the RPCs whose handlers call [Call.Settle] and use what
 // it leaves to them: the items of a Search, the resource that a wildcard Get
 // found, and the failed items of a partial batch. A call of any other RPC is
-// refused if it depends on a row.
+// refused if it depends on a row, and its handler finds out what is missing.
 func WithSettling(rpcs ...string) *SettlingOption { return &SettlingOption{rpcs} }
 
 // WithLogger sets where faults of the policy and of the storage are reported.

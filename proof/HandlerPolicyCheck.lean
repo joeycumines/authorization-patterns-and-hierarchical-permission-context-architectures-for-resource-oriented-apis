@@ -133,6 +133,15 @@ def phased (pin : server.Pin) (revision : Str) (aliases : Slice alias.Alias) (ca
   | .Ok (.Pending p) => match ← server.flow.Pending.obligation p with
     | .BatchAliases => server.point.Pin.resolve_batch after p revision aliases
     | _ => .fail .panic
+/-- Says that each row is there, for exactly these questions. -/
+def found : List name.Name → Answer → Result Answer
+  | [], answer => return answer
+  | n :: ns, .Ok (.Pending p) => do match ← server.flow.Pending.obligation p with
+    | .Read demand => do
+      if ← name.Name.Insts.CoreCmpPartialEqName.eq demand.target n then found ns (← server.flow.Pending.resume p (.Row ⟨n,t%"r1",.Member (← policy.Facts.unknown)⟩))
+      else .fail .panic
+    | _ => .fail .panic
+  | _ :: _, _ => .fail .panic
 structure Phases where
   late : List Answer
   early : List Answer
@@ -141,11 +150,11 @@ def limited : Result server.Pin := pinned .ok fun alice =>
   server.Caller.with_ceiling alice (.Restricted (one ⟨.Exact widget,.Update⟩))
 def batch : Result Phases := pinned fun pin => do
   return {
-    late := [← phased pin t%"r1" (to .OwnResource),← phased pin t%"r1" (to .Hidden),← phased pin t%"r1" (one (.Missing mine)),
+    late := [← phased pin t%"r1" (to .OwnResource),← found [first] (← phased pin t%"r1" (to .Hidden)),← phased pin t%"r1" (one (.Missing mine)),
       ← phased pin t%"r2" (to .OwnResource),← phased pin t%"r1" (two (.Missing mine) (.Missing mine)),
       ← phased pin t%"r1" (to .OwnResource) parented,← phased pin t%"r1" (to .OwnResource) items (← limited)]
     early := [← server.point.Pin.authorize_with_aliases pin items (to .OwnResource),
-      ← server.point.Pin.authorize_with_aliases pin items (to .Hidden),
+      ← found [first] (← server.point.Pin.authorize_with_aliases pin items (to .Hidden)),
       ← server.point.Pin.authorize_with_aliases pin items (one (.Missing mine))] }
 
 def permission : descriptor.Permission := ⟨t%"widgets.renew",widget,t%"renew",.Update,false⟩
@@ -155,7 +164,7 @@ def item (supplied : Str) (through : Bool) (name : name.Name) (unknown : Option 
   ⟨t%"",one ⟨permission,.Resource t%"names[]",t%"widgets.renew",supplied,through,false,.Concrete name,unknown⟩,none,false,false,false⟩
 /-- `w2` in any team. -/
 def anywhere : domain.Pattern := ⟨⟨[.Literal t%"teams",.Id t%"team",.Literal t%"widgets",.Literal t%"w2"],by decide⟩⟩
-/-- Both widgets may be written. No alias needs a row, since the permit has no condition. -/
+/-- Both widgets may be written. No permission needs a row, since the permit has no condition. -/
 def allowed (unknown : Option request.Address) : Answer := .Ok (.Ready
   ⟨two (.Write first) (.Write second),nil,nil,
     some ⟨nil,two (item t%"teams/A/widgets/w1" false first) (item t%"teams/mine/widgets/w2" true second unknown),
@@ -165,7 +174,8 @@ def nowhere : Answer := .Err (refusal
   t%"Permission 'widgets.renew' denied (or the resource might not exist)." t%"widgets.renew" t%"")
 
 /- §4.3: aliases that come later give the answer that they give at the start. A hidden one does not
-    stop a call that every requirement permits, and an unknown one refuses the whole batch without
+    stop a call that every requirement permits, once the host has found the widget that the other item names:
+    if that were missing, the answer would show that the alias led somewhere. An unknown one refuses the whole batch without
     saying which item it was. It is a fault if the aliases are of another revision, are two of one name, or apply to
     the parent that the batch names, or if the pin is not the one that began the call. -/
 kernel_reduction phases : batch = .ok {

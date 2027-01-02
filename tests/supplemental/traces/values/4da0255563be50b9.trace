@@ -1,0 +1,2 @@
+descriptor::register::diagnose::Diagnostic::Clone::clone (Diagnostic AmbiguousDeclaration (Place "a" []))
+= (Diagnostic AmbiguousDeclaration (Place "a" []))

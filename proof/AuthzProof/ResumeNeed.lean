@@ -28,10 +28,22 @@ def Absents (p : Pending) (n : Need) : Pending → Prop :=
 
 /-- What one row does for one requirement. Behind a name that led where the caller may not see, a row that does not pass
     counts as no row, whether it exists or not. -/
-def ObservesNeed (row : server.Observation) (absent : Bool) (n : Need) (p : Pending) : Pending → Prop :=
+def JudgesNeed (row : server.Observation) (absent : Bool) (n : Need) (p : Pending) : Pending → Prop :=
   Pick (Passes p n.key row) (· = p)
     (Pick (n.role = .Hidden) (Loses p n.item n.addressed)
       (Pick (absent = true ∧ MayLose p n) (Absents p n) (· = Denies p n)))
+
+/-- The call or the item is refused already. -/
+def Stopped (p : Pending) (item : Option Std.Usize) : Prop := (VerdictOf p item).refused = true
+
+/-- What one row does for what waits for it. A row that only has to be there is no requirement, so what it says does not
+    matter, nor does its absence after a refusal. -/
+def ObservesNeed (row : server.Observation) (absent : Bool) (n : Need) (p : Pending) : Pending → Prop :=
+  Pick (n.role = .Subject) (Pick (absent = true ∧ ¬ Stopped p n.item) (Lacks p n.item n.addressed) (· = p)) (JudgesNeed row absent n p)
+
+/-- What one row does for a requirement. -/
+theorem ObservesNeed.judges {row absent n p q} (h : ObservesNeed row absent n p q) (role : n.role ≠ .Subject) : JudgesNeed row absent n p q :=
+  h.elim (fun h => (role h.1).elim) (·.2)
 
 theorem noted_judged (p n) : Judged p (Noted p n) := explained_judged ..
 
@@ -50,12 +62,18 @@ theorem Absents.reported {p n q} (h : Absents p n q) : Reported p q := by
   · exact (kept_judged p n).reported
   · exact (kept_judged p n).reported.trans h.reported
 
-theorem ObservesNeed.reported {row absent n p q} (h : ObservesNeed row absent n p q) : Reported p q := by
+theorem JudgesNeed.reported {row absent n p q} (h : JudgesNeed row absent n p q) : Reported p q := by
   rcases h with ⟨_,rfl⟩ | ⟨_,⟨_,h⟩ | ⟨_,⟨_,h⟩ | ⟨_,rfl⟩⟩⟩
   · exact .refl _
   · exact h.reported
   · exact h.reported
   · exact (denies_judged p n).reported
+
+theorem ObservesNeed.reported {row absent n p q} (h : ObservesNeed row absent n p q) : Reported p q := by
+  rcases h with ⟨_,⟨_,h⟩ | ⟨_,rfl⟩⟩ | ⟨_,h⟩
+  · exact h.reported
+  · exact .refl _
+  · exact h.reported
 
 theorem ObservesNeed.frame {row absent n p q} (h : ObservesNeed row absent n p q) : ResumeFrame p q := h.reported.frame
 
@@ -104,6 +122,15 @@ theorem deny_need (taskAt : p.tasks.val[p.cursor.val]? = some t) (needAt : t.nee
   · exact conceal noted
 end
 
+theorem stopped {p : Pending} {item} (at_ : Placed p item) : Tests (Pending.is_refused p item) (Stopped p item) := by
+  refine ⟨(VerdictOf p item).refused, ?_, Iff.rfl⟩
+  unfold Pending.is_refused
+  cases item with
+  | none => simp only [verdict_is_refused]; rfl
+  | some i =>
+    have read := List.getElem?_eq_getElem (at_.verdict i rfl)
+    simp only [SchemaRules.index_known read, bind_ok, verdict_is_refused, VerdictOf, read, Option.getD_some]
+
 theorem observe_requirement_exact {p : Pending} (state : Resumable p)
     {t : Task} (taskAt : p.tasks.val[p.cursor.val]? = some t)
     (row : server.Observation) (absent : Bool) (i : Std.Usize) {n : Need}
@@ -114,8 +141,18 @@ theorem observe_requirement_exact {p : Pending} (state : Resumable p)
   have slot := (state.aligned.tasks t (List.mem_of_getElem? taskAt)).needs n (List.mem_of_getElem? needAt)
   have at_ : Placed p n.item := state.aligned.placed slot
   have denied : Gives Eq (Pending.deny_need p i) (· = Denies p n) := deny_need taskAt needAt at_ ▸ ret rfl
-  simp only [Pending.observe_requirement, SchemaRules.index_known taskAt, SchemaRules.index_known needAt, bind_ok, pass]
-  unfold ObservesNeed
+  obtain ⟨s, kind, subject⟩ := role_test n.role .Subject
+  simp only [Pending.observe_requirement, SchemaRules.index_known taskAt, SchemaRules.index_known needAt, bind_ok, pass, kind]
+  unfold ObservesNeed JudgesNeed
+  refine pick_iff subject (fun _ => ?_) fun _ => ?_
+  · obtain ⟨r, run, refused⟩ := stopped at_
+    cases absent with
+    | false => exact (ret rfl).same fun q => by simp [Pick]
+    | true =>
+      simp only [ite_true, run, bind_ok, true_and]
+      cases r with
+      | false => exact (lack at_ _).same fun q => by simp [Pick, ← refused]
+      | true => exact (ret rfl).same fun q => by simp [Pick, ← refused]
   refine pick_iff passed (fun _ => ret rfl) fun _ => ?_
   obtain ⟨h, test, hides⟩ := role_test n.role .Hidden
   rw [test, bind_ok]

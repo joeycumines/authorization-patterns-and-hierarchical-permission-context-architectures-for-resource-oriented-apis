@@ -242,14 +242,15 @@ mod tests {
     fn limit_precedes_framing() {
         for (frame, limit) in [(Frame::Descriptor, 16_777_216), (Frame::Message, 4_194_304)] {
             for size in [limit - 1, limit, limit + 1] {
-                let mut input = vec![10];
+                // Under Miri it takes too long to fill one byte by byte.
+                let mut input = vec![0; size];
                 let mut length = size - 5;
-                for _ in 0..3 {
-                    input.push((length % 128) as u8 + 128);
+                input[0] = 10;
+                for digit in &mut input[1..4] {
+                    *digit = (length % 128) as u8 + 128;
                     length /= 128;
                 }
-                input.push(length as u8);
-                input.resize(size, 0);
+                input[4] = length as u8;
                 if size <= limit {
                     assert_eq!(decode(&input, frame).unwrap().len(), 1);
                 } else {

@@ -1,0 +1,26 @@
+descriptor::Catalog::interpret @"partials.pb" "partials.v1.WidgetService"
+= (Ok #0)
+store::Store::new #0 (Policy [] [(Assignment (Subject "alice") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))]))) (Assignment (Subject "bob") (policy::Grant::permit (Name "" []) (Selectors [(Selector Any (Class Read)) (Selector Any (Class Create)) (Selector Any (Class Update)) (Selector Any (Class Delete)) (Selector Any (Class Admin)) (Selector Any (Class Execute))])))] [] [] [] [] []) Declarations
+= (Ok #1)
+server::Server::register #1 (Handlers [] ["operation_creator_recheck"] [] [] ["partials.v1.WidgetService/BatchDeleteWidgets" "partials.v1.WidgetService/PublishWidgets" "partials.v1.WidgetService/RetireWidgets"] ["owner" "active"]) FailClosed
+= (Ok #2)
+server::Caller::with_ceiling (server::Caller::new (CallerIdentity "alice" "alice/s1")) Unrestricted
+= #3
+&server::Server::pin #2 #3 "r1"
+= (Ok (Pin [] "r1"))
+descriptor::Catalog::interpret @"partials.pb" "partials.v1.WidgetService"
+= (Ok #4)
+client::Client::new #4 "alice/s1" Single
+= (Ok #5)
+client::Client::with_etag #5 "\"f77caffb2af7e3ed32a70575470e206db0b63ab51cf6f040c4129b995c6c73eb\""
+= (Ok #6)
+descriptor::Catalog::interpret @"partials.pb" "partials.v1.WidgetService"
+= (Ok #7)
+client::Client::new #7 "alice/s1" Single
+= (Ok #8)
+client::Client::with_etag #8 "\"f77caffb2af7e3ed32a70575470e206db0b63ab51cf6f040c4129b995c6c73eb\""
+= (Ok #9)
+client::Advice::offer (client::Client::at #6 (Timestamp 60 0)) (Call "partials.v1.WidgetService/BatchDeleteWidgets" Protobuf "\x0a\x07teams/A\x12\x11teams/A/widgets/B\x12\x11teams/A/widgets/B") Unrestricted
+= (Ok (Partial Allow [Defer Defer]))
+server::Pin::authorize (server::Server::pin #2 #3 "r1") (Call "partials.v1.WidgetService/BatchDeleteWidgets" Protobuf "\x0a\x07teams/A\x12\x11teams/A/widgets/B\x12\x11teams/A/widgets/B")
+= (Ok (Pending (new #10 (Pending (Read (Demand (Name "teams/A/widgets/B" ["teams" "A" "widgets" "B"]) [] [])) "r1" "alice/s1" [] (some (Plan [] none [] 2 false false none)) none [] none))))
