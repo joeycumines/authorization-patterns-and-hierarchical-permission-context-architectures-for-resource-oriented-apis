@@ -134,7 +134,7 @@ theorem shielded_call {reply k c ps} (typed : Typed s.store.catalog m) (marked :
       obtain ⟨d, denial, _⟩ := scheduled_settles sch rfl rfl at_ kept sole
       refine .inr ⟨passed, d, denial, fun {E out} consumed _ => .inr (.inl ?_)⟩
       obtain ⟨_, _, aim⟩ := aim
-      rcases aim with ⟨batch, _⟩ | ⟨_, ⟨_, bad⟩ | ⟨_, one⟩⟩
+      rcases aim with ⟨batch, _⟩ | ⟨_, _, _, ⟨_, bad⟩ | ⟨_, one⟩⟩
       · exact (single batch).elim
       · cases bad
       · rw [aimed typed one] at consumed; exact ⟨_, _, consumed.1⟩

@@ -79,7 +79,7 @@ def ScheduleItem (s : server.Server) (a : server.Authority) (m : descriptor.Meth
       (fun result => ∃ u, Scheduled s a m it.address it.hidden it.checks (some i) p u ∧
         match u.1 with
         | .Ok _ => result = .inl u.2
-        | .Err e => result = if u.2.partial then .inl (MarkItem u.2 i e) else .inr (false,u.2))
+        | .Err e => result = if u.2.partial then .inl (MarkItem u.2 i ((OperationFallback u.2).getD e)) else .inr (false,u.2))
       (· = .inl p) out
 
 def ScheduleItems (s : server.Server) (a : server.Authority) (m : descriptor.Method)
@@ -124,14 +124,22 @@ theorem schedule_item (s : server.Server) (a : server.Authority) (m : descriptor
   | Ok _ => exact ret .more
   | Err e =>
     have sl := prior.enqueued (done.keeps prior.queue (by simpa [InSlot] using lt))
-    cases mode : q.partial with
-    | false => exact ret .stop
-    | true =>
-      have left : i.val < q.statuses.val.length := by rw [sl.statuses];exact lt
-      simp only [alloc.vec.Vec.index_mut_usize_eq,alloc.vec.Vec.deref_eq,
-        Slice.index_mut_usize_of_lt _ _ left,bind_ok,
-        mode,MarkItem,ite_true]
-      exact ret .more
+    dsimp only
+    by_cases mode : q.partial = true
+    · have left : i.val < q.statuses.val.length := by rw [sl.statuses];exact lt
+      rw [ite_eq_left mode, ite_eq_left mode]
+      simp only [operation_fallback, bind_ok]
+      cases OperationFallback q with
+      | none =>
+        simp only [Option.getD_none, alloc.vec.Vec.index_mut_usize_eq, alloc.vec.Vec.deref_eq,
+          Slice.index_mut_usize_of_lt _ _ left, bind_ok, MarkItem]
+        exact ret .more
+      | some fb =>
+        simp only [Option.getD_some, alloc.vec.Vec.index_mut_usize_eq, alloc.vec.Vec.deref_eq,
+          Slice.index_mut_usize_of_lt _ _ left, bind_ok, MarkItem]
+        exact ret .more
+    · rw [ite_eq_right mode, ite_eq_right mode]
+      exact ret .stop
 
 theorem schedule_items (s : server.Server) (a : server.Authority) (m : descriptor.Method)
     (plan : request.Plan) {p cost} (start : Slotted a plan.items.val.length cost p)

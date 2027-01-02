@@ -76,7 +76,11 @@ private theorem lacked_keeps {p : Pending} {item addressed q} (h : Lacks p item 
     rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩
     · exact ⟨id, rfl, rfl, rfl, rfl⟩
     · exact ⟨id, rfl, rfl, rfl, rfl⟩
-  | some i => rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩ <;> exact ⟨id, rfl, rfl, by first | rfl | simp, rfl⟩
+  | some i =>
+    unfold AbsentAt AbsentItem at h
+    cases hfb : OperationFallback r <;> rw [hfb] at h
+    · rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩ <;> exact ⟨id, rfl, rfl, by first | rfl | simp, rfl⟩
+    · subst h; exact ⟨id, rfl, rfl, by simp, rfl⟩
 
 private theorem lost_keeps {p : Pending} {item addressed q} (h : Loses p item addressed q) (c) : Keeps p q c := by
   rcases h with ⟨_, rfl⟩ | ⟨_, h⟩
@@ -688,9 +692,9 @@ private theorem denied_at_end {p : Pending} {c : Cause} (settled : p.verdict.fir
   · cases bad
   · cases e
     exact batch bad
-  · rcases rest with ⟨_, e⟩ | ⟨_, ⟨_, ⟨_, s', ⟨_, e', _⟩, e⟩ | ⟨_, ⟨_, e⟩ | ⟨_, e⟩⟩⟩ | ⟨_, ⟨_, e⟩ | ⟨_, first⟩⟩⟩
+  · rcases rest with ⟨_, e⟩ | ⟨_, ⟨_, ⟨all, _⟩ | ⟨_, ⟨_, e⟩ | ⟨_, e⟩⟩⟩ | ⟨_, ⟨_, e⟩ | ⟨_, first⟩⟩⟩
     · cases e; cases failure
-    · cases e; rw [e'] at failure; cases failure
+    · exact (all.1 single.slots).elim
     · cases e; cases failure
     · cases e
     · cases e; cases failure
@@ -827,11 +831,9 @@ private theorem requests {p n diag item addressed q} (h : RequestsPresence p n d
   cases List.mem_singleton.mp mn; exact (by decide : server.verdict.UNEXPLAINED ≠ UNDISCLOSED)
 
 private theorem surveys {cat m plan p q} (h : Survey cat m plan p q) : Quiet p q := by
-  obtain ⟨missing, _, rows⟩ := h
-  have told : Quiet p {p with missing} := ⟨rfl, same_tasks, rfl, rfl⟩
-  rcases rows with ⟨_, _, _, rows⟩ | ⟨_, rfl⟩
-  · exact told.trans (rows.rel Quiet.refl .trans fun _ => requests)
-  · exact told
+  rcases h with ⟨_, _, _, rows⟩ | ⟨_, rfl⟩
+  · exact rows.rel Quiet.refl .trans fun _ => requests
+  · exact .refl _
 
 private theorem collides {p c ty parent name item diag moving out} (h : Collision p c ty parent name item diag moving out) : Quiet p out.2 := by
   obtain ⟨ps, _, h⟩ := h
@@ -894,12 +896,12 @@ theorem begun_settles {s a m plan p} (h : Released.Begun s a m plan p) (single :
   obtain ⟨_, _, _, _, q, r, _, _, sch, aim, rfl⟩ := h
   obtain ⟨d, denial, settled⟩ := scheduled_settles sch rfl rfl at_ kept sole
   have quiet : Quiet q r := by
-    obtain ⟨_, survey, aim⟩ := aim
-    refine (surveys survey).trans ?_
-    rcases aim with ⟨batch, _⟩ | ⟨_, ⟨_, e⟩ | ⟨_, one⟩⟩
+    obtain ⟨r0, told, aim⟩ := aim
+    have qtold : Quiet q r0 := by obtain ⟨_, _, _, _, rfl⟩ := told; exact ⟨rfl, same_tasks, rfl, rfl⟩
+    rcases aim with ⟨batch, _⟩ | ⟨_, t, survey, ⟨_, e⟩ | ⟨_, one⟩⟩
     · exact (single batch).elim
-    · cases e; exact ⟨rfl, same_tasks, rfl, rfl⟩
-    · exact aims one
+    · cases e; exact (qtold.trans (surveys survey)).trans ⟨rfl, same_tasks, rfl, rfl⟩
+    · exact (qtold.trans (surveys survey)).trans (aims one)
   have firm := (Released.all_asked sch (Released.unplaced _) nofun).1.firm
   have alone : Single r := quiet.single ⟨firm.batch, List.eq_nil_of_length_eq_zero firm.slots⟩
   have there := quiet.settled settled

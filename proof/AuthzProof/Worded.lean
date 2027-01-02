@@ -217,7 +217,7 @@ theorem rows_say {s a m plan region diag p q} (h : RequestsResources s a m plan 
   · exact .refl _
   have first : Says p r := op.elim (fun h => operation_says h.2) (fun h => h.2 ▸ .refl _)
   refine (first.trans (?_ : Says r t)).trans (last.elim (fun h => parent_says h.2 ok) fun h => h.2 ▸ .refl _)
-  suffices all : ∀ {n xs y x}, Pass (ItemRowTurn s.store.catalog m plan whole diag) (fun x y => y = x) n xs y x → y.batch_denial ≠ none → Says y x from
+  suffices all : ∀ {n xs y x}, Pass (ItemRowTurn s.store.catalog m plan whole (OperationFallback p).isSome diag) (fun x y => y = x) n xs y x → y.batch_denial ≠ none → Says y x from
     all items (by rw [first.batch]; exact of)
   intro n xs y x h
   induction h with
@@ -241,7 +241,11 @@ theorem lacked_says {p item addressed q} (h : Lacks p item addressed q) (of : it
     rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩
     · exact .same rfl rfl rfl rfl rfl
     · exact .same rfl rfl rfl rfl rfl
-  | some i => rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩ <;> exact .same rfl rfl rfl rfl rfl
+  | some i =>
+    unfold AbsentAt AbsentItem at h
+    cases hfb : OperationFallback r with
+    | some fb => rw [hfb] at h; cases h; exact .same rfl rfl rfl rfl rfl
+    | none => rw [hfb] at h; rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩ <;> exact .same rfl rfl rfl rfl rfl
 
 theorem lost_says {p item addressed q} (h : Loses p item addressed q) (of : item ≠ none → p.batch_denial ≠ none) : Says p q := by
   rcases h with ⟨_, rfl⟩ | ⟨_, h⟩
@@ -593,7 +597,7 @@ theorem items_say {s a m n xs p} {out : Decisions} (h : Pass (ScheduleItem s a m
       · have one := scheduled_says sch fun _ => of
         cases u with
         | Ok _ => cases e; exact one
-        | Err d => dsimp only at e; split at e <;> cases e; exact one.trans (mark_says r i d)
+        | Err d => dsimp only at e; split at e <;> cases e; exact one.trans (mark_says r i _)
       · cases e; exact .refl _
     exact one.trans (ih (by rw [one.batch]; exact of))
 
@@ -609,7 +613,7 @@ private theorem looked {b : BatchSetup} {n xs v q} (h : Pass b.Turn b.Finish n x
   induction h with
   | endAt fin => exact .inr ⟨_, fin⟩
   | stop _ step =>
-    obtain ⟨_, _, ⟨_, e⟩ | ⟨_, _, _, _, _, _, _, _, _, e⟩⟩ := step
+    obtain ⟨_, _, _, _, _, _, ⟨_, e⟩ | ⟨_, _, _, _, _, _, _, _, _, e⟩⟩ := step
     · cases e; exact .inl ⟨_, rfl⟩
     · cases e
   | more _ _ _ ih => exact ih
@@ -636,7 +640,7 @@ theorem batch_order {p s a m plan q} (h : Batch p s a m plan q) (o : Outermost p
     cases at_ : b.plan.blank <;> rw [at_] at h <;> dsimp only at h
     · rw [h]; exact ⟨(first _).1, (first _).2.1, fun _ => .inl (first _).2.2⟩
     · rcases h with ⟨told, r, op, last⟩ | ⟨_, h⟩
-      · have says : Says (b.frame b.start) q := ((invalid_says _ true).trans (operation_says op)).trans
+      · have says : Says (b.frame b.start) q := ((Says.same (p := b.frame b.start) (q := {b.frame b.start with invalid := true, unbound := true}) rfl rfl rfl rfl rfl).trans (operation_says op)).trans
           (last.elim (fun h => h.2 ▸ .refl _) fun h => parent_says h.2 denied)
         refine ⟨says.worded (start _).1, ordered (says.asks (start _).2.1) (says.outer.trans (start b.start).2.2.2.1) (by rw [← (start b.start).2.2.2.2]; exact says.longer), fun _ => .inr ?_⟩
         subst setup
@@ -650,8 +654,29 @@ theorem batch_order {p s a m plan q} (h : Batch p s a m plan q) (o : Outermost p
     have longer {r} (says : Says (b.frame w) r) : b.initial.tasks.val.length ≤ r.tasks.val.length := by rw [← (start w).2.2.2.2]; exact says.longer
     unfold BatchSetup.AfterScheduling at fin
     split at fin
-    · obtain ⟨r', rows, r, place, last⟩ := fin
-      have says := scheduled.trans (rows_say rows denied (by rw [scheduled.batch]; exact (start w).2.2.1))
+    · obtain ⟨m0, masked, r', rows, r, place, last⟩ := fin
+      have mSays : Says result.2 m0 := by
+        rcases masked with ⟨_, h⟩ | ⟨_, rfl⟩
+        · suffices ∀ {n xs x y}, Pass (BatchSetup.MaskUnboundTurn b.method (OperationFallback result.2)) (fun a b => b = a) n xs x y →
+              Says x y from this h
+          intro n xs x y hp
+          induction hp with
+          | endAt e => cases e; exact .refl _
+          | stop _ step => obtain ⟨_, _, bad⟩ := step; cases bad
+          | @more _ _ s0 t0 _ _ _ _ step _ ih =>
+            obtain ⟨_, one, e⟩ := step
+            cases e
+            have s : Says s0 t0 := by
+              rcases one with ⟨_, ⟨_, ho⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩⟩ | ⟨_, rfl⟩
+              · cases hr : (VerdictOf s0 _).reason with
+                | none => rw [hr] at ho; subst ho; exact .refl _
+                | some d => rw [hr] at ho; subst ho; exact .same rfl rfl rfl rfl rfl
+              · exact .same rfl rfl rfl rfl rfl
+              · exact .refl _
+              · exact .refl _
+            exact s.trans ih
+        · exact .refl _
+      have says := (scheduled.trans mSays).trans (rows_say rows denied (by rw [mSays.batch, scheduled.batch]; exact (start w).2.2.1))
       have one : Trails r' r := by
         rcases place with ⟨_, place⟩ | ⟨_, rfl⟩
         · exact destinations_trail place

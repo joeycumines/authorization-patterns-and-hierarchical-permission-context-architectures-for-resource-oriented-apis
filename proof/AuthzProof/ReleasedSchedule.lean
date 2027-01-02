@@ -172,7 +172,7 @@ theorem shown_fails {p : Pending} {i : Std.Usize} {d} (mode : p.partial = true) 
     (lt : i.val < p.statuses.val.length) : Failed (Shown p i) i.val := by
   unfold Shown
   rw [mode, said]
-  refine ⟨d, ?_⟩
+  refine ⟨(OperationFallback p).getD d, ?_⟩
   change (p.statuses.set i _).val[i.val]? = _
   rw [Slice.set_val]
   exact List.getElem?_set_self lt
@@ -423,24 +423,47 @@ theorem absent_firm {p item addressed q} (h : AbsentAt p addressed item q) : Fir
     · exact ⟨.refl _, .refl _⟩
     · exact ⟨gone_firm p, .same rfl rfl rfl⟩
   | some i =>
-    rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩
-    · exact ⟨effect_firm p i .NoChange fun _ _ => .inl rfl, .same rfl rfl rfl⟩
-    · exact ⟨.refl _, .refl _⟩
-    · exact ⟨failed_firm p i _, .set i _ fun _ => .inr rfl⟩
+    unfold AbsentAt AbsentItem at h
+    cases hfb : OperationFallback p with
+    | some fb =>
+      rw [hfb] at h
+      cases h
+      have mode : p.partial = true := by
+        unfold OperationFallback at hfb
+        cases hp : p.partial with
+        | true => rfl
+        | false => simp [hp] at hfb
+      exact ⟨failed_firm p i _, .set i _ fun no => absurd mode (by rw [no]; decide)⟩
+    | none =>
+      rw [hfb] at h
+      rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩
+      · exact ⟨effect_firm p i .NoChange fun _ _ => .inl rfl, .same rfl rfl rfl⟩
+      · exact ⟨.refl _, .refl _⟩
+      · exact ⟨failed_firm p i _, .set i _ fun _ => .inr rfl⟩
 
 /-- What a request says about a row that it did not find. If that is its `own`, it may be a delete for which the row can be gone. -/
 def Without (p : Pending) (i : Std.Usize) (own : Prop) : Prop := Failed p i.val ∨ own ∧ Forgiven p i
 
 theorem absent_without {p : Pending} {i : Std.Usize} {addressed q} (h : AbsentItem p addressed i q) (at_ : Placed p (some i))
     (gone : (VerdictOf p (some i)).absent = true) : Without q i (addressed = true) := by
-  rcases h with ⟨⟨own, spares⟩, rfl⟩ | ⟨_, ⟨⟨s, _, _, _, there, _⟩, rfl⟩ | ⟨_, rfl⟩⟩
-  · refine .inr ⟨own, spares, gone, fun _ => ⟨.NoChange, ?_, .inl rfl⟩⟩
-    change (p.effects.set i _).val[i.val]? = _
-    rw [Slice.set_val]; exact List.getElem?_set_self (at_.effect i rfl)
-  · exact .inl ⟨s, Option.join_eq_some_iff.mp there⟩
-  · refine .inl ⟨Handler.absent p.domain, ?_⟩
+  unfold AbsentItem at h
+  cases hfb : OperationFallback p with
+  | some fb =>
+    rw [hfb] at h
+    cases h
+    refine .inl ⟨fb, ?_⟩
     change (p.statuses.set i _).val[i.val]? = _
     rw [Slice.set_val]; exact List.getElem?_set_self (at_.status i rfl)
+  | none =>
+    rw [hfb] at h
+    rcases h with ⟨⟨own, spares⟩, rfl⟩ | ⟨_, ⟨⟨s, _, _, _, there, _⟩, rfl⟩ | ⟨_, rfl⟩⟩
+    · refine .inr ⟨own, spares, gone, fun _ => ⟨.NoChange, ?_, .inl rfl⟩⟩
+      change (p.effects.set i _).val[i.val]? = _
+      rw [Slice.set_val]; exact List.getElem?_set_self (at_.effect i rfl)
+    · exact .inl ⟨s, Option.join_eq_some_iff.mp there⟩
+    · refine .inl ⟨Handler.absent p.domain, ?_⟩
+      change (p.statuses.set i _).val[i.val]? = _
+      rw [Slice.set_val]; exact List.getElem?_set_self (at_.status i rfl)
 
 /-- A request that lost a row goes without it. The call that lost one is astray. -/
 def Strayed (p : Pending) (item : Option Std.Usize) (own : Prop) : Prop :=

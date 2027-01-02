@@ -204,7 +204,7 @@ theorem binds_pair {b p s c k} (small : SmallBinding b) (here : (b.target = .Roo
     · rw [th] at e; cases e
     · obtain ⟨t, place, same⟩ := th
       rw [top] at place; subst place
-      exact RequestAddress.Differing.only (same.symm.trans e)
+      exact (Option.some.inj (same.symm.trans e)).symm
   · exact views.made b small s here _ _ ru ru' _ _ _ tv tw th
 
 include views in

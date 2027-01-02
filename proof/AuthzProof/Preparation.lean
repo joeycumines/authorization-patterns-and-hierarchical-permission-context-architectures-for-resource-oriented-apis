@@ -116,12 +116,12 @@ theorem Follow.accepted {run next step} (h : Follow run next (.Ok step)) :
 theorem Aim.framed {s a m plan p q} (h : Aim s a m plan p (.Ok (),q)) (base : BeforeEffects a (CheckWork plan) p)
     (inputs : PreparedInputs a m plan) : Framed q := by
   have small : OuterWork plan ≤ TaskMax := by have := inputs.room.1;omega
-  obtain ⟨r,survey,h⟩ := h
-  have base : BeforeEffects a (OuterWork plan) r := survey.before base
-  rcases h with ⟨_,_,built,eq⟩ | ⟨_,⟨_,eq⟩ | ⟨_,one⟩⟩
-  · cases eq;exact built.framed (inputs.batch base)
-  · cases eq;exact base.sole small _
-  · exact one.framed base inputs.room.1 inputs.operation inputs.target
+  obtain ⟨r,told,h⟩ := h
+  have baseR : BeforeEffects a (CheckWork plan) r := told.before base
+  rcases h with ⟨_,_,built,eq⟩ | ⟨_,t,survey,⟨_,eq⟩ | ⟨_,one⟩⟩
+  · cases eq; exact built.framed (inputs.batch (baseR.more (by unfold OuterWork; omega)))
+  · cases eq; exact (survey.before baseR).sole small _
+  · exact one.framed (survey.before baseR) inputs.room.1 inputs.operation inputs.target
 
 theorem Prepare.resumable {s a m plan next} (h : Prepare s a m plan (.Ok (.Pending next)))
     (inputs : PreparedInputs a m plan) : Resumable next := by

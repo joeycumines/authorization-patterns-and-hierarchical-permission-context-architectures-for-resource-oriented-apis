@@ -254,33 +254,13 @@ theorem resolve_name_iff (b : descriptor.Binding) (s : Str) (aliases : alias.Ali
   rw [call,Result.ok.injEq]
   exact ⟨fun eq => eq ▸ law,law.unique⟩
 
-/-- Both are one resource. -/
-def OneName : request.Address → request.Address → Prop
-  | .Concrete n, .Concrete m => n.path = m.path
-  | _, _ => False
-
-instance (a b) : Decidable (OneName a b) := by unfold OneName; split <;> exact inferInstance
-
-/-- What an unknown name in place of a hidden one gives, if the two differ. A name and its target can have one parent,
-    which hides nothing. -/
-def Differing (found absent : request.Address) : Option request.Address := if OneName found absent then none else some absent
-
-theorem Differing.only {found absent a} (h : Differing found absent = some a) : a = absent := by
-  unfold Differing at h
-  split at h
-  · cases h
-  · exact (Option.some.inj h).symm
-
 theorem withheld_address (found absent : request.Address) :
-    request.withheld_address found absent = .ok (Differing found absent) := by
-  unfold request.withheld_address Differing OneName
-  cases found <;> cases absent <;> simp [nameEquality]
-  split <;> simp_all
+    request.withheld_address found absent = .ok (some absent) := rfl
 
 /-- What the check would be on if the name led nowhere. -/
-def AbsentTarget (b : descriptor.Binding) (found : request.Address) : Option request.Address → Option request.Address → Prop
+def AbsentTarget (b : descriptor.Binding) (_found : request.Address) : Option request.Address → Option request.Address → Prop
   | none, out => out = none
-  | some a, out => ∃ t, Targeted b a t ∧ out = Differing found t
+  | some a, out => ∃ t, Targeted b a t ∧ out = some t
 
 def Made (b : descriptor.Binding) (p : descriptor.Permission) (spelling : List Std.U8)
     (aliases : alias.Aliases) (check : request.Check) : Prop :=
@@ -300,11 +280,7 @@ theorem absent_target_exact (b : descriptor.Binding) (found : request.Address) {
   | none => exact ⟨none,rfl,rfl,nofun⟩
   | some absent =>
     obtain ⟨a,run,law,good⟩ := target_address_exact b absent (real absent rfl)
-    refine ⟨Differing found a,by simp [run,withheld_address],⟨a,law,rfl⟩,fun x e => ?_⟩
-    unfold Differing at e
-    split at e
-    · cases e
-    · exact Option.some.inj e ▸ good
+    refine ⟨some a,by simp [run,withheld_address],⟨a,law,rfl⟩,fun x e => Option.some.inj e ▸ good⟩
 
 theorem bind_one_exact (m : request.Message) (b : descriptor.Binding) (p : descriptor.Permission)
     (s : Str) (aliases : alias.Aliases) (valid : Utf8Valid s.bytes.val) (targets : Targets aliases)

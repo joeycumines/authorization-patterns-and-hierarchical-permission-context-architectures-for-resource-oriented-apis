@@ -55,27 +55,32 @@ def Unspared (m : descriptor.Method) (plan : request.Plan) (p : Pending) : Prop 
 def FoundMissing (m : descriptor.Method) (plan : request.Plan) (p : Pending) : Prop :=
   p.missing = true ∨ p.verdict.absent = true ∧ Unspared m plan p
 
-/-- The library itself ends the call, or may: a name of it is hidden or leads nowhere, or the request is malformed. A batch
-    says that it is malformed only after its items are screened. -/
-def EndsCall (m : descriptor.Method) (plan : request.Plan) (p : Pending) : Prop :=
-  p.verdict.absent = true ∨ (p.invalid = true ∧ ¬ IsBatch m plan) ∨ Hides plan.operation.val
+/-- The library itself ends a non-batch call, or may: a name of it is hidden or leads nowhere, or the request is malformed. -/
+def EndsCall (plan : request.Plan) (p : Pending) : Prop :=
+  p.verdict.absent = true ∨ p.invalid = true ∨ plan.hidden = true ∨ Hides plan.operation.val
 
-/-- What is known of the rows that the operation names, once its own checks are scheduled. One that is missing for certain
-    makes the others irrelevant. Otherwise every row that has to be there is asked for, if the library ends the call. -/
-def Survey (cat : descriptor.Catalog) (m : descriptor.Method) (plan : request.Plan) (p q : Pending) : Prop :=
+/-- Whether the operation already knows that a row is missing or hidden, before deciding between a batch and a single call. -/
+def AimFlags (m : descriptor.Method) (plan : request.Plan) (p q : Pending) : Prop :=
   ∃ missing : Bool, (missing = true ↔ FoundMissing m plan p) ∧
-    Pick (missing = false ∧ EndsCall m plan p) (RequestsByOperation cat m plan {p with missing}) (· = {p with missing}) q
+  ∃ veiled : Bool, (veiled = true ↔ Hides plan.operation.val) ∧
+    q = {p with missing, op_hides_missing := veiled || p.op_hides_missing, hides_missing := veiled || p.hides_missing}
+
+/-- What is known of the rows that a non-batch operation names, once its own checks are scheduled. One that is missing for
+    certain makes the others irrelevant. Otherwise every row that has to be there is asked for, if the library ends the call. -/
+def Survey (cat : descriptor.Catalog) (m : descriptor.Method) (plan : request.Plan) (p q : Pending) : Prop :=
+  Pick (p.missing = false ∧ EndsCall plan p) (RequestsByOperation cat m plan p) (· = p) q
 
 /-- What the call is about, once the operation's own checks are scheduled. A batch still schedules its items if a row that
     the operation names is missing. -/
 def Aim (s : server.Server) (a : server.Authority) (m : descriptor.Method) (plan : request.Plan) (p : Pending)
     (out : Update Pending) : Prop :=
-  ∃ r, Survey s.store.catalog m plan p r ∧
+  ∃ r, AimFlags m plan p r ∧
     Pick (IsBatch m plan) (fun out => ∃ q, Batch r s a m plan q ∧ out = (.Ok (),q))
-      (Pick (p.verdict.absent = true) (· = (.Ok (),Sole r .NoChange)) (Singular r s.store.catalog m plan)) out
+      (fun out => ∃ t, Survey s.store.catalog m plan r t ∧
+        Pick (p.verdict.absent = true) (· = (.Ok (),Sole t .NoChange)) (Singular t s.store.catalog m plan) out) out
 
-theorem BeforeEffects.told {a cost p} (base : BeforeEffects a cost p) (missing : Bool) :
-    BeforeEffects a cost {p with missing} := { base with }
+theorem BeforeEffects.told {a cost p} (base : BeforeEffects a cost p) (missing opHides hides : Bool) :
+    BeforeEffects a cost {p with missing, op_hides_missing := opHides, hides_missing := hides} := { base with }
 
 theorem BeforeEffects.asked {a cost p cat m plan q} (base : BeforeEffects a cost p) (h : RequestsByOperation cat m plan p q) :
     BeforeEffects a (cost + (plan.operation.val.length+1)) q := by
@@ -89,17 +94,25 @@ theorem BeforeEffects.asked {a cost p cat m plan q} (base : BeforeEffects a cost
 theorem BeforeEffects.more {a v w p} (base : BeforeEffects a v p) (le : v ≤ w) : BeforeEffects a w p :=
   { base with queue := base.queue.more (Nat.le_refl _) le }
 
-/-- A survey adds reads and learns whether a row is missing. It changes nothing else. -/
-theorem Survey.same {cat m plan p q} (h : Survey cat m plan p q) : q = {p with tasks := q.tasks,missing := q.missing} := by
-  obtain ⟨missing,_,⟨_,h⟩ | ⟨_,rfl⟩⟩ := h
+theorem AimFlags.same {m plan p q} (h : AimFlags m plan p q) :
+    q = {p with missing := q.missing, op_hides_missing := q.op_hides_missing, hides_missing := q.hides_missing} := by
+  obtain ⟨_, _, _, _, rfl⟩ := h; rfl
+
+theorem AimFlags.before {a cost m plan p q} (h : AimFlags m plan p q) (base : BeforeEffects a cost p) :
+    BeforeEffects a cost q := by
+  obtain ⟨_, _, _, _, rfl⟩ := h; exact base.told ..
+
+/-- A survey adds reads and changes nothing else. -/
+theorem Survey.same {cat m plan p q} (h : Survey cat m plan p q) : q = {p with tasks := q.tasks} := by
+  rcases h with ⟨_, h⟩ | ⟨_, rfl⟩
   · rw [h.only_tasks]
   · rfl
 
 theorem Survey.before {a cost cat m plan p q} (h : Survey cat m plan p q) (base : BeforeEffects a cost p) :
     BeforeEffects a (cost + (plan.operation.val.length+1)) q := by
-  obtain ⟨missing,_,⟨_,h⟩ | ⟨_,rfl⟩⟩ := h
-  · exact (base.told missing).asked h
-  · exact (base.told missing).more (Nat.le_add_right ..)
+  rcases h with ⟨_, h⟩ | ⟨_, rfl⟩
+  · exact base.asked h
+  · exact base.more (Nat.le_add_right ..)
 
 theorem delete_kind (k : server.ReadKind) :
     Tests (server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq k .Delete) (k = .Delete) := delete_test k

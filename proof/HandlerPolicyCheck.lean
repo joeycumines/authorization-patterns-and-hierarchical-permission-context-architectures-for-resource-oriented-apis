@@ -150,11 +150,11 @@ def limited : Result server.Pin := pinned .ok fun alice =>
   server.Caller.with_ceiling alice (.Restricted (one ⟨.Exact widget,.Update⟩))
 def batch : Result Phases := pinned fun pin => do
   return {
-    late := [← phased pin t%"r1" (to .OwnResource),← found [first] (← phased pin t%"r1" (to .Hidden)),← phased pin t%"r1" (one (.Missing mine)),
+    late := [← phased pin t%"r1" (to .OwnResource),← found [first,second] (← phased pin t%"r1" (to .Hidden)),← phased pin t%"r1" (one (.Missing mine)),
       ← phased pin t%"r2" (to .OwnResource),← phased pin t%"r1" (two (.Missing mine) (.Missing mine)),
       ← phased pin t%"r1" (to .OwnResource) parented,← phased pin t%"r1" (to .OwnResource) items (← limited)]
     early := [← server.point.Pin.authorize_with_aliases pin items (to .OwnResource),
-      ← found [first] (← server.point.Pin.authorize_with_aliases pin items (to .Hidden)),
+      ← found [first,second] (← server.point.Pin.authorize_with_aliases pin items (to .Hidden)),
       ← server.point.Pin.authorize_with_aliases pin items (one (.Missing mine))] }
 
 def permission : descriptor.Permission := ⟨t%"widgets.renew",widget,t%"renew",.Update,false⟩

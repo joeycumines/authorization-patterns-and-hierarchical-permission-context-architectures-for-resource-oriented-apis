@@ -116,7 +116,7 @@ def requestRows (rules : Slice policy.Rule) (visible : Bool) : Pending := {
   cursor := ⟨0,by decide⟩, effects := ⟨[.Read left],by decide⟩, statuses := ⟨[],by decide⟩
   verdict := { undecided with first := if visible then none else cause undisclosed ⟨0,by decide⟩ denyLeft }
   verdicts := ⟨[],by decide⟩, batch_denial := none, outer := ⟨0,by decide⟩, refuse_after := none
-  missing := false, «partial» := false, all_failed := t%"", invalid := false, allow_missing := false, kind := .Read
+  missing := false, «partial» := false, unbound := false, op_hides_missing := false, hides_missing := false, all_failed := t%"", invalid := false, allow_missing := false, kind := .Read
   parents := none, selected := ⟨[],by decide⟩, «open» := ⟨0,by decide⟩, batch := none }
 def pointRead (rules : Slice policy.Rule) : server.point.PointRead :=
   ⟨demand left,denyLeft,revision,subject,rules,.FailClosed⟩

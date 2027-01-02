@@ -115,29 +115,29 @@ private theorem in_place {p : Pending} {i : Std.Usize} (h : Undisclosed (Verdict
     rw [List.getElem?_eq_getElem lt, Option.getD_some, List.set_getElem_self])
   rw [same]
 
-/-- In partial mode the slot of a refused item shows its reason. -/
-private def paint (mode : Bool) (reason : Option server.Status) (i : Std.Usize) (s : Slice (Option server.Status)) : Slice (Option server.Status) :=
+/-- In partial mode the slot of a refused item shows its reason, or the operation's fallback if any. -/
+private def paint (mode : Bool) (fb : Option server.Status) (reason : Option server.Status) (i : Std.Usize) (s : Slice (Option server.Status)) : Slice (Option server.Status) :=
   match mode, reason with
-  | true, some denial => s.set i (some denial)
+  | true, some denial => s.set i (some (fb.getD denial))
   | _, _ => s
 
 private theorem shown_form (p : Pending) (i : Std.Usize) :
-    Shown p i = {p with statuses := paint p.partial (VerdictOf p (some i)).said i p.statuses} := by
+    Shown p i = {p with statuses := paint p.partial (OperationFallback p) (VerdictOf p (some i)).said i p.statuses} := by
   unfold Shown
   split
   · rename_i mode said; rw [mode, said]; rfl
   · rename_i none_
-    have same : paint p.partial (VerdictOf p (some i)).said i p.statuses = p.statuses := by
+    have same : paint p.partial (OperationFallback p) (VerdictOf p (some i)).said i p.statuses = p.statuses := by
       unfold paint; split
       · rename_i mode said; exact (none_ _ mode said).elim
       · rfl
     rw [same]
 
-private theorem paint_twice (mode reason i s) : paint mode reason i (paint mode reason i s) = paint mode reason i s := by
+private theorem paint_twice (mode fb reason i s) : paint mode fb reason i (paint mode fb reason i s) = paint mode fb reason i s := by
   cases mode <;> cases reason <;> first | rfl | exact Slice.val_inj (by simp [paint])
 
-private theorem paint_comm (mode r r' s) {i j : Std.Usize} (apart : i.val ≠ j.val) :
-    paint mode r i (paint mode r' j s) = paint mode r' j (paint mode r i s) := by
+private theorem paint_comm (mode fb r r' s) {i j : Std.Usize} (apart : i.val ≠ j.val) :
+    paint mode fb r i (paint mode fb r' j s) = paint mode fb r' j (paint mode fb r i s) := by
   cases mode with
   | false => rfl
   | true => cases r <;> cases r' <;> first | rfl | exact Slice.val_inj (by simp [paint, List.set_comm _ _ apart])
@@ -161,7 +161,7 @@ private theorem outside {p : Pending} {i : Std.Usize} (out : ¬ i.val < p.verdic
 
 private theorem refuse_form (p : Pending) (i : Std.Usize) : RefuseNow p (some i) = {p with
     verdicts := p.verdicts.set i (refusing p i)
-    statuses := paint p.partial (VerdictOf p (some i)).reason i p.statuses
+    statuses := paint p.partial (OperationFallback p) (VerdictOf p (some i)).reason i p.statuses
     refuse_after := if p.partial then p.refuse_after else some p.outer} := by
   have said : (VerdictOf {p with verdicts := p.verdicts.set i (refusing p i)} (some i)).said = (VerdictOf p (some i)).reason := by
     rw [set_of]
@@ -174,7 +174,7 @@ private theorem refuse_form (p : Pending) (i : Std.Usize) : RefuseNow p (some i)
   unfold RefuseNow WithVerdict
   dsimp only
   rw [shown_form, deferred]
-  exact congrArg (fun r => ({p with verdicts := p.verdicts.set i (refusing p i), statuses := paint p.partial r i p.statuses, refuse_after := if p.partial then p.refuse_after else some p.outer} : Pending)) said
+  exact congrArg (fun r => ({p with verdicts := p.verdicts.set i (refusing p i), statuses := paint p.partial (OperationFallback p) r i p.statuses, refuse_after := if p.partial then p.refuse_after else some p.outer} : Pending)) said
 
 private theorem refused_verdict (p : Pending) (i : Std.Usize) : VerdictOf (RefuseNow p (some i)) (some i) =
     if i = i ∧ i.val < p.verdicts.val.length then refusing p i else VerdictOf p (some i) := by
@@ -189,7 +189,8 @@ theorem refuse_again (p : Pending) (item) : RefuseNow (RefuseNow p item) item = 
     have reason : (VerdictOf (RefuseNow p (some i)) (some i)).reason = (VerdictOf p (some i)).reason := by rw [own]; split <;> rfl
     have verdicts : p.verdicts.set i (refusing (RefuseNow p (some i)) i) = p.verdicts.set i (refusing p i) := by
       unfold refusing; rw [own]; split <;> rfl
-    rw [refuse_form (RefuseNow p (some i)), reason]
+    have fb : OperationFallback (RefuseNow p (some i)) = OperationFallback p := by rw [refuse_form]; rfl
+    rw [refuse_form (RefuseNow p (some i)), fb, reason]
     rw [refuse_form] at verdicts ⊢
     dsimp only
     rw [paint_twice]
@@ -215,11 +216,13 @@ theorem refuse_order (p : Pending) (a b) : RefuseNow (RefuseNow p a) b = RefuseN
         rw [refuse_form]; exact (set_of p i j _).trans (ite_eq_right fun h => same h.1)
       have right : VerdictOf (RefuseNow p (some j)) (some i) = VerdictOf p (some i) := by
         rw [refuse_form]; exact (set_of p j i _).trans (ite_eq_right fun h => same h.1.symm)
-      rw [refuse_form (RefuseNow p (some i)) j, refuse_form (RefuseNow p (some j)) i]
+      have fbi : OperationFallback (RefuseNow p (some i)) = OperationFallback p := by rw [refuse_form]; rfl
+      have fbj : OperationFallback (RefuseNow p (some j)) = OperationFallback p := by rw [refuse_form]; rfl
+      rw [refuse_form (RefuseNow p (some i)) j, refuse_form (RefuseNow p (some j)) i, fbi, fbj]
       unfold refusing
       rw [left, right, refuse_form, refuse_form]
       dsimp only
-      rw [paint_comm _ _ _ _ ne]
+      rw [paint_comm _ _ _ _ _ ne]
       have verdicts : (p.verdicts.set i (refusing p i)).set j (refusing p j) = (p.verdicts.set j (refusing p j)).set i (refusing p i) :=
         Slice.val_inj (by simp [List.set_comm _ _ ne])
       unfold refusing at verdicts ⊢
@@ -235,7 +238,8 @@ theorem refuse_settled {p : Pending} {item} (h : Undisclosed (VerdictOf p item))
   | some i =>
     unfold WithVerdict
     dsimp only
-    rw [in_place h, refuse_form, refuse_form, show refusing (Shown p i) i = refusing p i by unfold refusing; rw [shown_verdict], shown_verdict, shown_form]
+    have fb : OperationFallback (Shown p i) = OperationFallback p := by rw [shown_form]; rfl
+    rw [in_place h, refuse_form, refuse_form, fb, show refusing (Shown p i) i = refusing p i by unfold refusing; rw [shown_verdict], shown_verdict, shown_form]
     dsimp only
     congr 1
     cases p.partial with
@@ -262,7 +266,11 @@ theorem Loses.unique {p : Pending} {item addressed q r} (h : Loses p item addres
   unfold Lacks at h g
   cases item with
   | none => exact one_pick same same h g
-  | some => exact one_pick same (one_pick same same) h g
+  | some i =>
+    unfold AbsentAt AbsentItem at h g
+    cases hfb : OperationFallback (MissNow p (some i)) with
+    | some fb => rw [hfb] at h g; exact same h g
+    | none => rw [hfb] at h g; exact one_pick same (one_pick same same) h g
 
 /-- An absence never changes what keeps it from the caller. -/
 theorem Undisclosed.lost {p q : Pending} {item addressed x} (h : Undisclosed (VerdictOf p x)) (l : Loses p item addressed q) :
@@ -277,7 +285,11 @@ theorem Undisclosed.lost {p q : Pending} {item addressed x} (h : Undisclosed (Ve
     rcases l with ⟨_, rfl⟩ | ⟨_, rfl⟩
     · exact missed
     · cases x <;> exact missed
-  | some => rcases l with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩ <;> cases x <;> exact missed
+  | some i =>
+    unfold AbsentAt AbsentItem at l
+    cases hfb : OperationFallback r with
+    | some fb => rw [hfb] at l; cases l; cases x <;> exact missed
+    | none => rw [hfb] at l; rcases l with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩ <;> cases x <;> exact missed
 
 /-! ## Two reports on one name -/
 
@@ -323,7 +335,11 @@ private theorem Stopped.lost {p q : Pending} {item addressed x} (h : Stopped p x
     rcases l with ⟨_, rfl⟩ | ⟨_, rfl⟩
     · exact missed
     · cases x <;> exact missed
-  | some => rcases l with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩ <;> cases x <;> exact missed
+  | some i =>
+    unfold AbsentAt AbsentItem at l
+    cases hfb : OperationFallback r with
+    | some fb => rw [hfb] at l; cases l; cases x <;> exact missed
+    | none => rw [hfb] at l; rcases l with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩ <;> cases x <;> exact missed
 
 private theorem Stopped.noted {p : Pending} {x} (h : Stopped p x) (n : Need) : Stopped (Noted p n) x := by
   unfold Noted Explained Stopped
@@ -640,10 +656,20 @@ private theorem loses_alerted {p : Pending} {item addressed q r} {alerts : Vec p
         · exact .inl ⟨c, rfl⟩
         · exact .inr ⟨c, rfl⟩
       | some i =>
-        rcases h with ⟨c, rfl⟩ | ⟨c, ⟨d, rfl⟩ | ⟨d, rfl⟩⟩
-        · exact .inl ⟨c, rfl⟩
-        · exact .inr ⟨c, .inl ⟨d, rfl⟩⟩
-        · exact .inr ⟨c, .inr ⟨d, rfl⟩⟩
+        unfold AbsentAt AbsentItem at h ⊢
+        have fb : OperationFallback {s with alerts} = OperationFallback s := rfl
+        cases hfb : OperationFallback s with
+        | some fallback =>
+          rw [hfb] at h
+          rw [fb, hfb]
+          subst h; rfl
+        | none =>
+          rw [hfb] at h
+          rw [fb, hfb]
+          rcases h with ⟨c, rfl⟩ | ⟨c, ⟨d, rfl⟩ | ⟨d, rfl⟩⟩
+          · exact .inl ⟨c, rfl⟩
+          · exact .inr ⟨c, .inl ⟨d, rfl⟩⟩
+          · exact .inr ⟨c, .inr ⟨d, rfl⟩⟩
   exact g.unique same
 
 /-- The next step says and does the same, though the operator may be told more. -/

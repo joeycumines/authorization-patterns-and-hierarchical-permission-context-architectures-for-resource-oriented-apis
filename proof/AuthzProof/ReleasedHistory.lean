@@ -84,10 +84,23 @@ theorem Lost.from {p r q item own} (h : Lost r q item own) (l : Later p r) : Los
 theorem absent_later {p : Pending} {i : Std.Usize} {addressed q} (h : AbsentItem p addressed i q) (at_ : Placed p (some i))
     (gone : (VerdictOf p (some i)).absent = true) : Later p q ∧ Without q i (addressed = true) := by
   refine ⟨?_, absent_without h at_ gone⟩
-  rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩
-  · exact .effect _ _ _ fun _ => .inl rfl
-  · exact .refl _
-  · exact .finding _ _ _ fun _ => .inr rfl
+  unfold AbsentItem at h
+  cases hfb : OperationFallback p with
+  | some fb =>
+    rw [hfb] at h
+    cases h
+    have mode : p.partial = true := by
+      unfold OperationFallback at hfb
+      cases hp : p.partial with
+      | true => rfl
+      | false => simp [hp] at hfb
+    exact .finding _ _ _ fun no => absurd mode (by rw [no]; decide)
+  | none =>
+    rw [hfb] at h
+    rcases h with ⟨_, rfl⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩
+    · exact .effect _ _ _ fun _ => .inl rfl
+    · exact .refl _
+    · exact .finding _ _ _ fun _ => .inr rfl
 
 /-- A row that is missing takes nothing back. -/
 theorem lacked {p item addressed q} (h : Lacks p item addressed q) (at_ : Placed p item) : Later p q ∧ Lost p q item addressed := by

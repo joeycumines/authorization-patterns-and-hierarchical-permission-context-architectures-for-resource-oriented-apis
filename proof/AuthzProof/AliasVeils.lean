@@ -349,23 +349,9 @@ theorem veil_views {unknown hidden : Slice alias.Alias} (mine : Targets (.Verifi
       obtain ⟨t, there, eq⟩ := th
       cases there.unique tv
       rw [eq]
-      unfold Differing
-      by_cases one : OneName w v
-      · rw [ite_eq_left one]
-        refine .inl ⟨rfl, ?_⟩
-        have real {a t} (honest : Real a) (h : Targeted b a t) : Real t := by
-          obtain ⟨_, _, law, real⟩ := target_address_exact b _ honest
-          exact h.unique law ▸ real
-        have rv := real (Binder.address_real hx).real tv
-        have rw_ := real (Binder.address_real hy).real tw
-        have ⟨n, n', at_, at', path⟩ : ∃ n n', w = .Concrete n ∧ v = .Concrete n' ∧ n.path = n'.path := by
-          cases w <;> cases v <;> first | exact ⟨_, _, rfl, rfl, one⟩ | exact (show False from one).elim
-        subst at_; subst at'
-        exact congrArg _ (Enforcement.path_names rv rw_ path.symm)
-      · rw [ite_eq_right one]
-        refine .inr ⟨rfl, fun q e => ?_⟩
-        obtain ⟨p, at_⟩ := wildcard_source (e ▸ tv)
-        exact plain p at_
+      refine .inr ⟨rfl, fun q e => ?_⟩
+      obtain ⟨p, at_⟩ := wildcard_source (e ▸ tv)
+      exact plain p at_
 
 /-! ## A host that says less -/
 

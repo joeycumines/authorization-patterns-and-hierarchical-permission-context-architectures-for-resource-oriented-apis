@@ -33,10 +33,38 @@ def VerdictOf (p : Pending) : Option Std.Usize → Verdict
   | none => p.verdict
   | some i => (p.verdicts.val[i.val]?).getD NoVerdict
 
-/-- In partial mode a refused item shows its denial. -/
+/-- What an operation's own hidden alias would have answered if it had led nowhere, for a partial batch whose items may
+    not contradict it (§4.3). -/
+def OperationFallback (p : Pending) : Option server.Status :=
+  if p.partial then
+    if p.verdict.concealed then p.verdict.reason
+    else if p.op_hides_missing then some (Handler.absent p.domain)
+    else none
+  else none
+
+theorem operation_fallback (p : Pending) :
+    Pending.operation_fallback p = .ok (OperationFallback p) := by
+  unfold Pending.operation_fallback OperationFallback
+  cases p.partial with
+  | false => rfl
+  | true =>
+    simp only [ite_true, verdict_is_concealed, bind_ok]
+    cases p.verdict.concealed with
+    | true =>
+      simp only [ite_true, verdict_cause, bind_ok]
+      cases p.verdict.reason with
+      | none => rfl
+      | some d => simp [Handler.statusClone]
+    | false =>
+      simp only [Bool.false_eq_true, ite_false]
+      cases p.op_hides_missing with
+      | false => rfl
+      | true => simp [alloc.string.String.deref, alloc.string.String.as_str, Handler.missing]
+
+/-- In partial mode a refused item shows its denial, or the operation's hidden-alias fallback if any. -/
 def Shown (p : Pending) (i : Std.Usize) : Pending :=
   match p.partial, (VerdictOf p (some i)).said with
-  | true, some denial => {p with statuses := p.statuses.set i (some denial)}
+  | true, some denial => {p with statuses := p.statuses.set i (some ((OperationFallback p).getD denial))}
   | _, _ => p
 
 def WithVerdict (p : Pending) (v : Verdict) : Option Std.Usize → Pending
@@ -172,8 +200,12 @@ private theorem publish {p : Pending} {i : Std.Usize} (at_ : Placed p (some i)) 
   | true =>
     simp only [ite_true, Vec.index_usize_eq, Vec.deref_eq, Slice.index_usize_of_lt p.verdicts i ltV, bind_ok,
       verdict_refusal, List.getElem?_eq_getElem ltV, Option.getD_some]
-    cases p.verdicts.val[i.val].said <;>
-      simp [Handler.statusClone, Vec.index_mut_usize_eq, Vec.deref_eq, Slice.index_mut_usize_of_lt p.statuses i ltS]
+    cases p.verdicts.val[i.val].said with
+    | none => rfl
+    | some denial =>
+      simp only [operation_fallback, bind_ok]
+      cases OperationFallback p <;>
+        simp [Handler.statusClone, Vec.index_mut_usize_eq, Vec.deref_eq, Slice.index_mut_usize_of_lt p.statuses i ltS]
 
 theorem explain {p : Pending} {item} (at_ : Placed p item) (group : Std.U8) (order : Std.Usize) (denial : server.Status) :
     Pending.explain p item group order denial = .ok (Explained p item group order denial) := by
@@ -273,10 +305,14 @@ def AbsentSlot (p : Pending) (i : Std.Usize) (q : Pending) : Prop :=
   Gives.Pick (DeniedSlot (p.statuses.val[i.val]?.join)) (· = p)
     (· = {p with statuses := p.statuses.set i (some (Handler.absent p.domain))}) q
 
-/-- An item that deletes a row which may be gone has nothing to do (§4.3). -/
+/-- An item that deletes a row which may be gone has nothing to do (§4.3), unless an operation-level hidden alias
+    already fixes its fallback. -/
 def AbsentItem (p : Pending) (addressed : Bool) (i : Std.Usize) : Pending → Prop :=
-  Gives.Pick (addressed = true ∧ (VerdictOf p (some i)).spares = true)
-    (· = {p with effects := p.effects.set i .NoChange}) (AbsentSlot p i)
+  match OperationFallback p with
+  | some fallback => (· = {p with statuses := p.statuses.set i (some fallback)})
+  | none =>
+    Gives.Pick (addressed = true ∧ (VerdictOf p (some i)).spares = true)
+      (· = {p with effects := p.effects.set i .NoChange}) (AbsentSlot p i)
 
 /-- The resource that the call deletes may be gone. -/
 def Spares (p : Pending) : Prop := p.allow_missing = true ∧ p.kind = .Delete
@@ -310,10 +346,18 @@ theorem Lacks.reported {p item addressed q} (h : Lacks p item addressed q) : Rep
     · exact .refl _
     · exact ⟨rfl,rfl,rfl,rfl⟩
   case some =>
-    rcases h with ⟨_,rfl⟩ | ⟨_,⟨_,rfl⟩ | ⟨_,rfl⟩⟩
-    · exact ⟨rfl,rfl,rfl,by simp⟩
-    · exact .refl _
-    · exact ⟨rfl,rfl,by simp,rfl⟩
+    unfold AbsentAt AbsentItem at h
+    cases hfb : OperationFallback r with
+    | some fallback =>
+      rw [hfb] at h
+      cases h
+      exact ⟨rfl,rfl,by simp,rfl⟩
+    | none =>
+      rw [hfb] at h
+      rcases h with ⟨_,rfl⟩ | ⟨_,⟨_,rfl⟩ | ⟨_,rfl⟩⟩
+      · exact ⟨rfl,rfl,rfl,by simp⟩
+      · exact .refl _
+      · exact ⟨rfl,rfl,by simp,rfl⟩
 
 theorem Loses.reported {p item addressed q} (h : Loses p item addressed q) : Reported p q := by
   rcases h with ⟨_,rfl⟩ | ⟨_,h⟩
@@ -346,33 +390,46 @@ private theorem record_item {p : Pending} {i : Std.Usize} (lt : i.val < p.status
     cases b <;> simp only [Bool.false_eq_true, ite_false, ite_true, bind_ok] <;>
       exact (Gives.ret rfl).same fun out => by simp [AbsentSlot, Gives.Pick, List.getElem?_eq_getElem lt, cell, ← means]
 
-private theorem absent_item {p : Pending} {i : Std.Usize} (at_ : Placed p (some i)) (addressed : Bool) : Gives Eq (if addressed then (do
-      let v ← Vec.index (core.slice.index.SliceIndexUsizeSlice Verdict) p.verdicts i
-      let b ← Verdict.impl.spares v
-      if b then do
-        let (_, back) ← Vec.index_mut (core.slice.index.SliceIndexUsizeSlice server.Effect) p.effects i
-        Result.ok {p with effects := back .NoChange}
-      else do
-        let s ← alloc.string.String.deref p.domain
-        let s1 ← server.Status.not_found s
-        let v ← server.flow.record_item p.statuses i s1
-        Result.ok {p with statuses := v})
-    else do
-      let s ← alloc.string.String.deref p.domain
-      let s1 ← server.Status.not_found s
-      let v ← server.flow.record_item p.statuses i s1
-      Result.ok {p with statuses := v}) (AbsentItem p addressed i) := by
+private theorem absent_item {p : Pending} {i : Std.Usize} (at_ : Placed p (some i)) (addressed : Bool) : Gives Eq (do
+      let o ← Pending.operation_fallback p
+      match o with
+      | none =>
+        if addressed then (do
+          let v ← Vec.index (core.slice.index.SliceIndexUsizeSlice Verdict) p.verdicts i
+          let b ← Verdict.impl.spares v
+          if b then do
+            let (_, back) ← Vec.index_mut (core.slice.index.SliceIndexUsizeSlice server.Effect) p.effects i
+            Result.ok {p with effects := back .NoChange}
+          else do
+            let s ← alloc.string.String.deref p.domain
+            let s1 ← server.Status.not_found s
+            let v ← server.flow.record_item p.statuses i s1
+            Result.ok {p with statuses := v})
+        else do
+          let s ← alloc.string.String.deref p.domain
+          let s1 ← server.Status.not_found s
+          let v ← server.flow.record_item p.statuses i s1
+          Result.ok {p with statuses := v}
+      | some _ =>
+        let (_, back) ← Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Option server.Status)) p.statuses i
+        Result.ok {p with statuses := back o}) (AbsentItem p addressed i) := by
   have recorded := record_item (at_.status i rfl)
   have ltV := at_.verdict i rfl
   unfold AbsentItem
-  cases addressed with
-  | false => rw [Gives.pick_false (by simp)]; exact recorded
-  | true =>
-    simp only [ite_true, Vec.index_usize_eq, Vec.deref_eq, Slice.index_usize_of_lt p.verdicts i ltV, bind_ok, verdict_spares,
-      true_and, VerdictOf, List.getElem?_eq_getElem ltV, Option.getD_some]
-    refine Gives.pick (fun _ => ?_) fun _ => recorded
-    simp only [Vec.index_mut_usize_eq, Vec.deref_eq, Slice.index_mut_usize_of_lt p.effects i (at_.effect i rfl), bind_ok]
+  simp only [operation_fallback, bind_ok]
+  cases h : OperationFallback p with
+  | some fallback =>
+    simp only [Vec.index_mut_usize_eq, Vec.deref_eq, Slice.index_mut_usize_of_lt p.statuses i (at_.status i rfl), bind_ok]
     exact Gives.ret rfl
+  | none =>
+    cases addressed with
+    | false => rw [Gives.pick_false (by simp)]; exact recorded
+    | true =>
+      simp only [ite_true, Vec.index_usize_eq, Vec.deref_eq, Slice.index_usize_of_lt p.verdicts i ltV, bind_ok, verdict_spares,
+        true_and, VerdictOf, List.getElem?_eq_getElem ltV, Option.getD_some]
+      refine Gives.pick (fun _ => ?_) fun _ => recorded
+      simp only [Vec.index_mut_usize_eq, Vec.deref_eq, Slice.index_mut_usize_of_lt p.effects i (at_.effect i rfl), bind_ok]
+      exact Gives.ret rfl
 
 theorem delete_test (k : server.ReadKind) :
     Tests (server.ReadKind.Insts.CoreCmpPartialEqReadKind.eq k .Delete) (k = .Delete) := by

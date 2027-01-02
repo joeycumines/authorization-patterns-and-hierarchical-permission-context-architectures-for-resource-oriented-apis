@@ -187,44 +187,61 @@ theorem lacks_resource (p : Pending) : Tests (Pending.lacks_resource p) (Missed 
       obtain ⟨b, run, means⟩ := lacks_item (Vec.deref p.statuses)
       exact ⟨b, run, by simpa using means⟩
 
-/-- An atomic batch has one answer for all its requests. Where one lacks its row and another uses a name whose target the caller may not see, that
-    answer must not be about the missing row: a name that leads nowhere would have refused the batch. -/
+/-- An atomic batch has one answer for all its requests. Where one lacks its row or is unbindable and another uses a
+    name whose target the caller may not see, that answer must not be about the missing row or invalid argument: a name
+    that leads nowhere would have refused the batch. -/
 def Conceals (p : Pending) : Prop :=
-  p.partial = false ∧ Missed p ∧ (p.verdict.concealed = true ∨ ∃ v ∈ p.verdicts.val, v.concealed = true)
+  p.partial = false ∧ (Missed p ∨ p.unbound = true) ∧ (p.verdict.concealed = true ∨ ∃ v ∈ p.verdicts.val, v.concealed = true)
 
 private theorem conceals_absence (p : Pending) : Tests (Pending.conceals_absence p) (Conceals p) := by
+  have scan {step : server.verdict.Verdict → core.slice.iter.Iter server.verdict.Verdict →
+        Result (ControlFlow (core.slice.iter.Iter server.verdict.Verdict) Bool)}
+      (hbody : ∀ it, step p.verdict it = do
+        let (o, it1) ← core.slice.iter.IteratorSliceIter.next it
+        match o with
+        | none => let b ← server.verdict.Verdict.is_concealed p.verdict; Result.ok (ControlFlow.done b)
+        | some v => let b ← server.verdict.Verdict.is_concealed v; if b then Result.ok (ControlFlow.done true) else Result.ok (ControlFlow.cont it1))
+      (vs : List server.verdict.Verdict) :
+      Tests (iterate (fun it => step p.verdict it) (vs.length + 1) ⟨vs⟩)
+        (p.verdict.concealed = true ∨ ∃ v ∈ vs, v.concealed = true) := by
+    induction vs with
+    | nil => exact ⟨p.verdict.concealed, SchemaRules.iterate_done (by simp [hbody, verdict_is_concealed]), by simp⟩
+    | cons v vs ih =>
+      cases veiled : v.concealed with
+      | true =>
+        exact ⟨true, SchemaRules.iterate_done (by simp [hbody,
+          core.slice.iter.IteratorSliceIter.next_cons, verdict_is_concealed, veiled]), by simp [veiled]⟩
+      | false =>
+        rw [List.length_cons, SchemaRules.iterate_step (x' := ⟨vs⟩) (by simp [hbody,
+          core.slice.iter.IteratorSliceIter.next_cons, verdict_is_concealed, veiled])]
+        exact ih.same (by simp [veiled])
   unfold Pending.conceals_absence Conceals
   cases whole : p.partial with
   | true => exact ⟨false, by simp, by simp⟩
   | false =>
     obtain ⟨b, run, means⟩ := lacks_resource p
     cases b with
-    | false => exact ⟨false, by simp [run], by simp [← means]⟩
     | true =>
-      have scan (vs : List server.verdict.Verdict) :
-          Tests (iterate (fun it => Pending.conceals_absence_loop.body p.verdict it) (vs.length + 1) ⟨vs⟩)
-            (p.verdict.concealed = true ∨ ∃ v ∈ vs, v.concealed = true) := by
-        induction vs with
-        | nil => exact ⟨p.verdict.concealed, SchemaRules.iterate_done rfl, by simp⟩
-        | cons v vs ih =>
-          cases veiled : v.concealed with
-          | true =>
-            exact ⟨true, SchemaRules.iterate_done (by simp [Pending.conceals_absence_loop.body,
-              core.slice.iter.IteratorSliceIter.next_cons, verdict_is_concealed, veiled]), by simp [veiled]⟩
-          | false =>
-            rw [List.length_cons, SchemaRules.iterate_step (x' := ⟨vs⟩) (by simp [Pending.conceals_absence_loop.body,
-              core.slice.iter.IteratorSliceIter.next_cons, verdict_is_concealed, veiled])]
-            exact ih.same (by simp [veiled])
-      obtain ⟨c, found, says⟩ := scan p.verdicts.val
-      have found : Pending.conceals_absence_loop ⟨p.verdicts.val⟩ p.verdict = .ok c := found
+      obtain ⟨c, found, says⟩ := scan (step := Pending.conceals_absence_loop0.body) (fun _ => rfl) p.verdicts.val
+      have found : Pending.conceals_absence_loop0 ⟨p.verdicts.val⟩ p.verdict = .ok c := found
       exact ⟨c, by simp [run, found, core.slice.Slice.iter], by simp [← means, says]⟩
+    | false =>
+      cases p.unbound with
+      | false => exact ⟨false, by simp [run], by simp [← means]⟩
+      | true =>
+        obtain ⟨c, found, says⟩ := scan (step := Pending.conceals_absence_loop1.body) (fun _ => rfl) p.verdicts.val
+        have found : Pending.conceals_absence_loop1 ⟨p.verdicts.val⟩ p.verdict = .ok c := found
+        exact ⟨c, by simp [run, found, core.slice.Slice.iter], by simp [← means, says]⟩
 
 /-- §4.3. Validation is reported once nothing is left to authorize. A missing resource is reported before anything that
-    is wrong with the request. -/
+    is wrong with the request, and an atomic batch with an unbindable item beside a hidden name also reports NOT_FOUND. -/
 def Validates (p : Pending) : PreflightReply → Prop :=
-  Pick (Missed p) (· = .Err (Handler.absent p.domain))
+  Pick (Missed p ∨ p.partial = false ∧ p.unbound = true ∧ p.hides_missing = true) (· = .Err (Handler.absent p.domain))
     (Pick (p.partial = true)
-      (Pick (EveryItemFailed p.statuses.val) (fun r => ∃ s, AllFailedStatus p s ∧ r = .Err s)
+      (Pick (EveryItemFailed p.statuses.val)
+        (Pick (p.cursor.val < p.tasks.val.length ∧ (OperationFallback p).isSome)
+          (fun r => ∃ fallback, OperationFallback p = some fallback ∧ r = .Err fallback)
+          (fun r => ∃ s, AllFailedStatus p s ∧ r = .Err s))
         (Pick (p.invalid = true) (· = .Err ⟨.Single .InvalidArgument, p.domain, Vec.new _⟩) (· = .Ok ())))
       (Pick (p.invalid = true) (· = .Err ⟨.Single .InvalidArgument, p.domain, Vec.new _⟩)
         (FirstItemRefusal p.statuses.val)))
@@ -264,26 +281,79 @@ private theorem validate (p : Pending) : Gives Eq (Pending.validate p) (Validate
       let s1 ← server.Status.not_found s
       Result.ok (core.result.Result.Err s1 : PreflightReply)) (· = .Err (Handler.absent p.domain)) := by
     simp only [alloc.string.String.deref, alloc.string.String.as_str, bind_ok, Handler.missing]; exact ret rfl
+  have allFailed : Gives Eq (do
+      let s1 ← alloc.string.String.deref p.domain
+      let s2 ← alloc.string.String.deref p.all_failed
+      let s3 := Vec.deref p.statuses
+      let s4 ← server.Status.all_failed s1 s2 s3
+      Result.ok (core.result.Result.Err s4 : PreflightReply)) (fun r => ∃ s, AllFailedStatus p s ∧ r = .Err s) :=
+    known rfl (known rfl (SchemaRules.bind_fact (all_failed_exact p) (fun _ _ => ret rfl)))
+  have items : Gives Eq (Pending.validate_items p)
+      (Pick (EveryItemFailed p.statuses.val)
+        (Pick (p.cursor.val < p.tasks.val.length ∧ (OperationFallback p).isSome)
+          (fun r => ∃ fallback, OperationFallback p = some fallback ∧ r = .Err fallback)
+          (fun r => ∃ s, AllFailedStatus p s ∧ r = .Err s))
+        (Pick (p.invalid = true) (· = .Err ⟨.Single .InvalidArgument, p.domain, Vec.new _⟩) (· = .Ok ()))) := by
+    unfold Pending.validate_items
+    obtain ⟨b, run, means⟩ := every_item_failed_exact p.statuses
+    simp only [Vec.deref_eq, run, bind_ok]
+    refine pick_iff means (fun _ => ?_) (fun _ => pick (fun _ => known rfl (known invalid (ret rfl))) (fun _ => ret rfl))
+    by_cases lt : p.cursor.val < p.tasks.val.length
+    · have more : p.cursor < Vec.len p.tasks := by change p.cursor.val < _; simpa
+      simp only [more, ite_true, operation_fallback, bind_ok]
+      cases OperationFallback p with
+      | none => exact allFailed.same fun r => by simp [Pick]
+      | some fb => exact (ret rfl).same fun r => by simp [Pick, lt]
+    · have stop : ¬ p.cursor < Vec.len p.tasks := by change ¬ p.cursor.val < _; simpa using lt
+      simp only [stop, ite_false]
+      exact allFailed.same fun r => by simp [Pick, lt]
   have rest : Gives Eq (if p.partial then Pending.validate_items p else if p.invalid then (do
         let s ← alloc.string.String.deref p.domain
         let s1 ← server.Status.invalid_argument s
         Result.ok (core.result.Result.Err s1 : PreflightReply)) else server.flow.first_failure (Vec.deref p.statuses))
       (Pick (p.partial = true)
-        (Pick (EveryItemFailed p.statuses.val) (fun r => ∃ s, AllFailedStatus p s ∧ r = .Err s)
+        (Pick (EveryItemFailed p.statuses.val)
+          (Pick (p.cursor.val < p.tasks.val.length ∧ (OperationFallback p).isSome)
+            (fun r => ∃ fallback, OperationFallback p = some fallback ∧ r = .Err fallback)
+            (fun r => ∃ s, AllFailedStatus p s ∧ r = .Err s))
           (Pick (p.invalid = true) (· = .Err ⟨.Single .InvalidArgument, p.domain, Vec.new _⟩) (· = .Ok ())))
         (Pick (p.invalid = true) (· = .Err ⟨.Single .InvalidArgument, p.domain, Vec.new _⟩)
-          (FirstItemRefusal p.statuses.val))) := by
-    refine pick (fun _ => ?_) (fun _ => pick (fun _ => ?_) (fun _ => first_status _))
-    case refine_2 => exact known rfl (known invalid (ret rfl))
-    unfold Pending.validate_items
-    obtain ⟨b, run, means⟩ := every_item_failed_exact p.statuses
-    simp only [Vec.deref_eq, run, bind_ok]
-    refine pick_iff means (fun _ => ?_) (fun _ => pick (fun _ => ?_) (fun _ => ret rfl))
-    · exact known rfl (known rfl (SchemaRules.bind_fact (all_failed_exact p) (fun _ _ => ret rfl)))
-    · exact known rfl (known invalid (ret rfl))
+          (FirstItemRefusal p.statuses.val))) :=
+    pick (fun _ => items) (fun _ => pick (fun _ => known rfl (known invalid (ret rfl))) (fun _ => first_status _))
   unfold Pending.validate Validates
-  obtain ⟨_, run, means⟩ := lacks_resource p
-  exact known run (pick_iff means (fun _ => told) (fun _ => rest))
+  obtain ⟨b, run, means⟩ := lacks_resource p
+  simp only [run, bind_ok]
+  cases b with
+  | true =>
+    simp only [ite_true]
+    rw [pick_true (.inl (means.mp rfl))]
+    exact told
+  | false =>
+    have noMiss : ¬ Missed p := fun h => Bool.false_ne_true (means.mpr h)
+    simp only [Bool.false_eq_true, ite_false, noMiss, false_or]
+    cases part : p.partial with
+    | true =>
+      simp only [part, ite_true, Bool.true_eq_false, false_and] at rest ⊢
+      rw [pick_false not_false]
+      exact rest
+    | false =>
+      simp only [part, Bool.false_eq_true, ite_false, true_and] at rest ⊢
+      cases p.unbound with
+      | false =>
+        simp only [Bool.false_eq_true, ite_false, false_and]
+        rw [pick_false not_false]
+        exact rest
+      | true =>
+        simp only [ite_true, true_and]
+        cases p.hides_missing with
+        | true =>
+          simp only [ite_true]
+          rw [pick_true trivial]
+          exact told
+        | false =>
+          simp only [Bool.false_eq_true, ite_false]
+          rw [pick_false not_false]
+          exact rest
 
 theorem preflight (p : Pending) : Gives Eq (Pending.preflight p) (Preflights p) := by
   have choose {o : Option server.Status} {P : server.Status → Prop} (means : ∀ s, o = some s ↔ P s)

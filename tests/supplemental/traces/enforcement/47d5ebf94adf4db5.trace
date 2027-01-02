@@ -16,7 +16,31 @@ server::Caller::new (CallerIdentity "alice" "alice/s1")
 = (Ok #4)
 &server::Server::pin #2 #3 "r1"
 = (Ok (Pin [] "r1"))
-server::Pin::authorize_with_aliases (server::Server::pin #2 #3 "r1") (Call "gen.v1.Service/Act0" Protobuf "\x0a\x14companies/A/teams/me\x1a\x1ecompanies/A/teams/B/widgets/w1\x1a\x1ecompanies/A/teams/B/widgets/w1\x1a\x1ecompanies/A/teams/B/widgets/w1 \x01*(\x0a\x1ecompanies/A/teams/B/widgets/w1\x12\x01x\x1a\x03\x0a\x01x0\x018\x01") [(Resolved (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]) (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) Hidden) (Resolved (Name "companies/A/teams/me/widgets/w1" ["companies" "A" "teams" "me" "widgets" "w1"]) (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) Hidden)]
-= (Ok (Pending (new #5 (Pending PartialBatch "r1" "alice/s1" [] (some (Plan [(Check (Permission "widgets.get" "gen.example/Widget" "get" Read false) (Resource "name") (Concrete (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) "companies/A/teams/me" "widgets.get" true)] none [] 3 false true none)) none [] (some [none none none])))))
-server::Pin::authorize_with_aliases (server::Server::pin #2 #3 "r1") (Call "gen.v1.Service/Act0" Protobuf "\x0a\x14companies/A/teams/me\x1a\x1ecompanies/A/teams/B/widgets/w1\x1a\x1ecompanies/A/teams/B/widgets/w1\x1a\x1ecompanies/A/teams/B/widgets/w1 \x01*(\x0a\x1ecompanies/A/teams/B/widgets/w1\x12\x01x\x1a\x03\x0a\x01x0\x018\x01") [(Missing (Name "companies/A/teams/me" ["companies" "A" "teams" "me"])) (Missing (Name "companies/A/teams/me/widgets/w1" ["companies" "A" "teams" "me" "widgets" "w1"]))]
-= (Err (new #6 (Status NotFound "Resource not found." "NOT_FOUND" "gen.example" "" "" [] [])))
+server::Pin::authorize_with_aliases (server::Server::pin #2 #3 "r1") (Call "gen.v1.Service/Act0" Protobuf "\x0a\x14companies/A/teams/me\x12\x13companies/A/teams/B\x1a\x1ecompanies/A/teams/B/widgets/w1\x1a\x1ecompanies/A/teams/B/widgets/w2\x1a\x1ecompanies/A/teams/B/widgets/w1 \x01*(\x0a\x1ecompanies/A/teams/B/widgets/w1\x12\x01x\x1a\x03\x0a\x01x0\x018\x01") [(Resolved (Name "companies/A/teams/me" ["companies" "A" "teams" "me"]) (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) Hidden) (Resolved (Name "companies/A/teams/me/widgets/w1" ["companies" "A" "teams" "me" "widgets" "w1"]) (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) Hidden)]
+= (Ok (Pending (new #5 (Pending (Read (Demand (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) [] [])) "r1" "alice/s1" [] (some (Plan [(Check (Permission "widgets.get" "gen.example/Widget" "get" Read false) (Resource "name") (Concrete (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) "companies/A/teams/me" "widgets.get" true)] none [] 3 false true none)) none [] none))))
+server::flow::Pending::demand_for #5 (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])
+= (some (new #6 (Demand (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) [] [])))
+server::point::Demand::Clone::clone #6
+= (new #7 (Demand (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) [] []))
+policy::Facts::unknown
+= #8
+policy::Facts::predicate_result !8 "owner" true
+= unit
+policy::Facts::predicate_result !8 "active" true
+= unit
+server::flow::Pending::resume #5 (Row (Observation (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"]) "r1" (Member #8)))
+= (Ok (Pending (new #9 (Pending (Read (Demand (Name "companies/A/teams/B/widgets/w2" ["companies" "A" "teams" "B" "widgets" "w2"]) [] [])) "r1" "alice/s1" [] (some (Plan [(Check (Permission "widgets.get" "gen.example/Widget" "get" Read false) (Resource "name") (Concrete (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) "companies/A/teams/me" "widgets.get" true)] none [] 3 false true none)) none [] none))))
+server::flow::Pending::demand_for #9 (Name "companies/A/teams/B/widgets/w2" ["companies" "A" "teams" "B" "widgets" "w2"])
+= (some (new #10 (Demand (Name "companies/A/teams/B/widgets/w2" ["companies" "A" "teams" "B" "widgets" "w2"]) [] [])))
+server::point::Demand::Clone::clone #10
+= (new #11 (Demand (Name "companies/A/teams/B/widgets/w2" ["companies" "A" "teams" "B" "widgets" "w2"]) [] []))
+policy::Facts::unknown
+= #12
+policy::Facts::predicate_result !12 "owner" true
+= unit
+policy::Facts::predicate_result !12 "active" true
+= unit
+server::flow::Pending::resume #9 (Row (Observation (Name "companies/A/teams/B/widgets/w2" ["companies" "A" "teams" "B" "widgets" "w2"]) "r1" (Member #12)))
+= (Ok (Pending (new #13 (Pending PartialBatch "r1" "alice/s1" [] (some (Plan [(Check (Permission "widgets.get" "gen.example/Widget" "get" Read false) (Resource "name") (Concrete (Name "companies/A/teams/B/widgets/w1" ["companies" "A" "teams" "B" "widgets" "w1"])) "companies/A/teams/me" "widgets.get" true)] none [] 3 false true none)) none [] (some [none none none])))))
+server::Pin::authorize_with_aliases (server::Server::pin #2 #3 "r1") (Call "gen.v1.Service/Act0" Protobuf "\x0a\x14companies/A/teams/me\x12\x13companies/A/teams/B\x1a\x1ecompanies/A/teams/B/widgets/w1\x1a\x1ecompanies/A/teams/B/widgets/w2\x1a\x1ecompanies/A/teams/B/widgets/w1 \x01*(\x0a\x1ecompanies/A/teams/B/widgets/w1\x12\x01x\x1a\x03\x0a\x01x0\x018\x01") [(Missing (Name "companies/A/teams/me" ["companies" "A" "teams" "me"])) (Missing (Name "companies/A/teams/me/widgets/w1" ["companies" "A" "teams" "me" "widgets" "w1"]))]
+= (Err (new #14 (Status NotFound "Resource not found." "NOT_FOUND" "gen.example" "" "" [] [])))

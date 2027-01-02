@@ -1110,7 +1110,7 @@ theorem views {hints : Slice alias.AliasHint} {aliases : Slice alias.Alias} (min
     split at th <;> rename_i seen
     · rw [th] at e; cases e
     · obtain ⟨_, ta, same⟩ := th
-      obtain rfl := RequestAddress.Differing.only (same.symm.trans e)
+      obtain rfl := Option.some.inj (same.symm.trans e)
       obtain ⟨shut, loc, route⟩ := routeS.veiled _ seen
       refine ⟨fun qs e => ?_, rest _ _ shut route ta⟩
       have := targeted_direct (located_direct small loc) tw

@@ -98,10 +98,11 @@ theorem Final.going {f ready} (h : Final f ready) (batch : f.batch_denial ≠ no
 theorem Final.present {f ready} (h : Final f ready) : f.missing ≠ true := fun gone => by
   rcases h.validates.2.2 with ⟨_, bad⟩ | ⟨no, _⟩
   · cases bad
-  · exact no (.inl gone)
+  · exact no (.inl (.inl gone))
 
 theorem Final.valid {f ready} (h : Final f ready) : f.invalid ≠ true := fun bad => by
-  rcases h.validates.2.2 with ⟨_, e⟩ | ⟨_, ⟨_, ⟨_, _, _, e⟩ | ⟨_, ⟨_, e⟩ | ⟨no, _⟩⟩⟩ | ⟨_, ⟨_, e⟩ | ⟨no, _⟩⟩⟩
+  rcases h.validates.2.2 with ⟨_, e⟩ | ⟨_, ⟨_, ⟨_, ⟨_, _, _, e⟩ | ⟨_, _, _, e⟩⟩ | ⟨_, ⟨_, e⟩ | ⟨no, _⟩⟩⟩ | ⟨_, ⟨_, e⟩ | ⟨no, _⟩⟩⟩
+  · cases e
   · cases e
   · cases e
   · cases e
@@ -472,37 +473,37 @@ theorem opened {s m region it a domain key st} (h : ItemStatus s m region it a d
         fun _ => .inr ⟨fun e => bound (.inl e), fun ps e => here (.inl ⟨ps, e⟩)⟩⟩
 
 /-- No request of the batch has a verdict yet. -/
-def Unjudged (v : BatchSetup.Slots) : Prop := ∀ x ∈ v.2.2.val, ∃ spares, x = Unheard spares
+def Unjudged (v : BatchSetup.Slots) : Prop := ∀ x ∈ v.2.2.1.val, ∃ spares, x = Unheard spares
 
 /-- What the first look leaves of item `k`. -/
 structure LookedAt (b : BatchSetup) (w : BatchSetup.Slots) (k : Nat) (it : request.Item) : Prop where
-  status : ∃ st, w.2.1.val[k]? = some st ∧ (b.partialMode = true ∧ IsDenial st ∨ Review st ∧
+  status : ∃ st, w.2.1.val[k]? = some st ∧ (b.partialMode = true ∧ st ≠ none ∨ Review st ∧
     Open b.server b.method b.authority it (ReportsUnbindable b.region it b.authority.rules.val (Boundaries b.server)) (st ≠ none) ∧ (st = none → it.allow_missing = true ∨ CanExist it))
-  verdict : w.2.2.val[k]? = some (Unheard it.allow_missing)
+  verdict : w.2.2.1.val[k]? = some (Unheard it.allow_missing)
   effect : ∃ e, w.1.val[k]? = some e ∧ ItemEffect b.method it e
 
 /-- Every item gets a slot, unless the first look already refuses the whole batch. Slots that are there stay as they are. -/
 theorem first_look {b : BatchSetup} {n xs v q} (h : Pass b.Turn b.Finish n xs v q) (sized : BatchSetup.Sized n v) (clean : Unjudged v)
     (marked : ∀ it ∈ xs, Marked it.checks.val) :
     (∃ w, Unjudged w ∧ q = b.deferred (b.frame w)) ∨ ∃ w : BatchSetup.Slots, Unjudged w ∧ BatchSetup.Sized (n + xs.length) w ∧
-      (v.1.val <+: w.1.val ∧ v.2.1.val <+: w.2.1.val ∧ v.2.2.val <+: w.2.2.val) ∧
+      (v.1.val <+: w.1.val ∧ v.2.1.val <+: w.2.1.val ∧ v.2.2.1.val <+: w.2.2.1.val) ∧
       (∀ (k : Nat) it, xs[k]? = some it → LookedAt b w (n + k) it) ∧ b.Finish w q := by
   induction h with
   | endAt fin => exact .inr ⟨_, clean, by simpa using sized, ⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩, by simp, fin⟩
-  | stop _ step =>
-    obtain ⟨_, _, ⟨_, e⟩ | ⟨_, _, _, _, _, _, _, _, _, e⟩⟩ := step
-    · cases e; exact .inl ⟨_, clean, rfl⟩
+  | @stop _ _ s0 _ _ _ _ step =>
+    obtain ⟨_, _, hd, _, _, _, ⟨_, e⟩ | ⟨_, _, _, _, _, _, _, _, _, e⟩⟩ := step
+    · cases e; exact .inl ⟨(s0.1, s0.2.1, s0.2.2.1, s0.2.2.2.1, hd || s0.2.2.2.2), clean, rfl⟩
     · cases e
   | @more n x v t xs q i _ step _ ih =>
-    obtain ⟨st, status, ⟨_, e⟩ | ⟨kept, sts, es, order, eo, e, proposed, effects, ee, eq⟩⟩ := step
+    obtain ⟨u, _, hd, _, st, status, ⟨_, e⟩ | ⟨kept, sts, es, order, eo, e, proposed, effects, ee, eq⟩⟩ := step
     · cases e
     cases eq
-    have sized' : BatchSetup.Sized (n + 1) (effects, sts, order) := by
+    have sized' : BatchSetup.Sized (n + 1) (effects, sts, order, u || v.2.2.2.1, hd || v.2.2.2.2) := by
       constructor
       · change effects.val.length = _; rw [ee, List.length_append, sized.effects]; rfl
       · change sts.val.length = _; rw [es, List.length_append, sized.status]; rfl
       · change order.val.length = _; rw [eo, List.length_append, sized.order]; rfl
-    have clean' : Unjudged (effects, sts, order) := fun x mx => by
+    have clean' : Unjudged (effects, sts, order, u || v.2.2.2.1, hd || v.2.2.2.2) := fun x mx => by
       change x ∈ order.val at mx
       rw [eo] at mx
       exact (List.mem_append.mp mx).elim (clean x) fun mx => ⟨_, List.mem_singleton.mp mx⟩
@@ -517,8 +518,27 @@ theorem first_look {b : BatchSetup} {n xs v q} (h : Pass b.Turn b.Finish n xs v 
         have last {α : Type} {old new all : List α} {y : α} (e : new = old ++ [y]) (size : old.length = n) (pre : new <+: all) : all[n + 0]? = some y := by
           obtain ⟨_, rfl⟩ := pre
           rw [e, Nat.add_zero, ← size, List.append_assoc, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]; rfl
-        exact ⟨⟨st, last es sized.status ws, (opened status (marked _ List.mem_cons_self)).imp_left fun denial =>
-          ⟨(Bool.eq_false_or_eq_true _).resolve_right fun m => kept ⟨m, denial⟩, denial⟩⟩, last eo sized.order wo, e, last ee sized.effects we, proposed⟩
+        have stOk : b.partialMode = true ∧ ItemFallback b.opFallback st x u ≠ none ∨ Review (ItemFallback b.opFallback st x u) ∧
+            Open b.server b.method b.authority x (ReportsUnbindable b.region x b.authority.rules.val (Boundaries b.server)) (ItemFallback b.opFallback st x u ≠ none) ∧
+            (ItemFallback b.opFallback st x u = none → x.allow_missing = true ∨ CanExist x) := by
+          have orig := opened status (marked _ List.mem_cons_self)
+          unfold ItemFallback
+          cases hfb : b.opFallback with
+          | none =>
+            dsimp only
+            exact orig.imp_left fun denial =>
+              ⟨(Bool.eq_false_or_eq_true _).resolve_right fun m => kept ⟨m, denial⟩, fun h => by rw [h] at denial; exact denial⟩
+          | some fb =>
+            have part : b.partialMode = true := by
+              unfold BatchSetup.opFallback OperationFallback at hfb
+              cases hp : b.partialMode with
+              | true => rfl
+              | false => simp [BatchSetup.frame, hp] at hfb
+            dsimp only
+            rcases Classical.em _ with hc | hc
+            · rw [ite_eq_left hc]; exact .inl ⟨part, nofun⟩
+            · rw [ite_eq_right hc]; exact orig.imp_left fun denial => ⟨part, fun h => by rw [h] at denial; exact denial⟩
+        exact ⟨⟨ItemFallback b.opFallback st x u, last es sized.status ws, stOk⟩, last eo sized.order wo, e, last ee sized.effects we, proposed⟩
       | succ k => rw [show n + (k + 1) = n + 1 + k by omega]; exact all k it (by simpa using at_)
 
 /-- What scheduling owes item `i`: every check settled, and a name that leads nowhere known, unless partial results let the item fail alone. -/
@@ -568,7 +588,7 @@ theorem items_asked {s a m n xs p} {out : Decisions} (h : Pass (ScheduleItem s a
           dsimp only at e
           split at e <;> cases e
           rename_i mode _
-          refine ⟨adds.follows.trans (.mark ..), adds.spares.trans (.set i d fun no => Bool.noConfusion (mode.symm.trans no)), adds.no_destination, .inl ⟨mode, d, ?_⟩⟩
+          refine ⟨adds.follows.trans (.mark r i ((OperationFallback r).getD d)), adds.spares.trans (.set i ((OperationFallback r).getD d) fun no => Bool.noConfusion (mode.symm.trans no)), adds.no_destination, .inl ⟨mode, (OperationFallback r).getD d, ?_⟩⟩
           change (r.statuses.set i _).val[n]? = _
           rw [Slice.set_val, at_]; exact List.getElem?_set_self (by rw [adds.follows.slots]; omega)
       · cases e
@@ -659,7 +679,7 @@ theorem requested {cs s a m plan region diag p q} (h : RequestsResources s a m p
   · exact .refl _
   have first : Adds m cs p r := op.elim (fun h => requested_operation h.2) (fun h => h.2 ▸ .refl _)
   refine (first.trans (?_ : Adds m cs r t)).trans (last.elim (fun h => requested_parent h.2) fun h => h.2 ▸ .refl _)
-  suffices all : ∀ {n xs y x}, Pass (ItemRowTurn s.store.catalog m plan whole diag) (fun x y => y = x) n xs y x → OuterFirst y →
+  suffices all : ∀ {n xs y x}, Pass (ItemRowTurn s.store.catalog m plan whole (OperationFallback p).isSome diag) (fun x y => y = x) n xs y x → OuterFirst y →
       (∀ i : Std.Usize, i.val < n + xs.length → Placed y (some i)) → Adds m cs y x from
     all items (first.firm.ordered o) fun i lt => first.firm.placed (at_ i (by omega))
   intro n xs y x h
@@ -699,16 +719,16 @@ theorem batched {p s a m plan q} (h : Batch p s a m plan q) (handled : ∀ t ∈
     cases at_ : b.plan.blank <;> rw [at_] at h <;> dsimp only at h
     · rw [h]; exact with_ (through start deferred) (.inr (.stopped (.refl _)))
     · rcases h with ⟨_, r, op, h⟩ | ⟨_, h⟩
-      · have invalid : Follows (b.frame b.start) {b.frame b.start with invalid := true} := ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id, id⟩,
+      · have invalid : Follows (b.frame b.start) {b.frame b.start with invalid := true, unbound := true} := ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id, id⟩,
           ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun _ => id, id, fun h => h.moved rfl rfl rfl rfl rfl (Nat.le_refl _), fun _ => rfl, fun _ => id, fun _ => id⟩, id⟩
-        have adds : Adds m plan.operation {b.frame b.start with invalid := true} q := (by subst setup; exact requested_operation op : Adds ..).trans
+        have adds : Adds m plan.operation {b.frame b.start with invalid := true, unbound := true} q := (by subst setup; exact requested_operation op : Adds ..).trans
           (h.elim (fun h => h.2 ▸ .refl _) fun h => requested_parent h.2)
         exact with_ (through start (invalid.trans adds.follows)) (.inl ⟨none_, by rw [adds.reported.same]⟩)
       · rw [h]; exact with_ (through start deferred) (.inr (.stopped (.refl _)))
   · have plan_ : b.plan = plan := by subst setup; rfl
     unfold BatchSetup.NonemptyBatch at h
     rw [plan_] at h
-    have fresh : b.start.1.val = [] ∧ b.start.2.1.val = [] ∧ b.start.2.2.val = [] := by subst setup; exact ⟨effects, statuses, order⟩
+    have fresh : b.start.1.val = [] ∧ b.start.2.1.val = [] ∧ b.start.2.2.1.val = [] := by subst setup; exact ⟨effects, statuses, order⟩
     have method_ : b.method = m := by subst setup; rfl
     rcases first_look h ⟨by simp [fresh.1], by simp [fresh.2.1], by simp [fresh.2.2]⟩ start marked.items with ⟨w, clean, rfl⟩ | ⟨w, clean, sized, _, looks, result, sch, fin⟩
     · exact with_ (through clean (.deferred b (Nat.le_refl _))) (.inr (.stopped (.refl _)))
@@ -733,15 +753,41 @@ theorem batched {p s a m plan q} (h : Batch p s a m plan q) (handled : ∀ t ∈
       unfold BatchSetup.AfterScheduling at fin
       split at fin
       · rename_i ok
-        obtain ⟨r, rows, r', place, last⟩ := fin
-        have sizes : result.2.verdicts.val.length = b.plan.items.val.length ∧ result.2.statuses.val.length = b.plan.items.val.length ∧
-            result.2.effects.val.length = b.plan.items.val.length :=
-          plan_ ▸ ⟨follows.places.trans sized.order, follows.slots.trans sized.status, follows.proposals.trans sized.effects⟩
-        have adds : Adds m plan.operation result.2 r := by
+        obtain ⟨m0, masked, r, rows, r', place, last⟩ := fin
+        have ⟨mFollows, mSpares, mTasks⟩ : Follows result.2 m0 ∧ Spares result.2 m0 ∧ m0.tasks = result.2.tasks := by
+          rcases masked with ⟨mode, hm⟩ | ⟨_, rfl⟩
+          · suffices ∀ {n xs x y}, x.partial = true →
+                Pass (BatchSetup.MaskUnboundTurn b.method (OperationFallback result.2)) (fun a b => b = a) n xs x y →
+                Follows x y ∧ Spares x y ∧ y.tasks = x.tasks from this mode hm
+            intro n xs x y hpart hp
+            induction hp with
+            | endAt e => cases e; exact ⟨.refl _, .refl _, rfl⟩
+            | stop _ step => obtain ⟨_, _, bad⟩ := step; cases bad
+            | @more _ _ s0 t0 _ _ j _ step _ ih =>
+              obtain ⟨_, one, e⟩ := step
+              cases e
+              have stepRel : Follows s0 t0 ∧ Spares s0 t0 ∧ t0.tasks = s0.tasks := by
+                rcases one with ⟨_, ⟨_, ho⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩⟩ | ⟨_, rfl⟩
+                · cases hr : (VerdictOf s0 (some j)).reason with
+                  | none => rw [hr] at ho; subst ho; exact ⟨.refl _, .refl _, rfl⟩
+                  | some d =>
+                    rw [hr] at ho; subst ho
+                    exact ⟨.mark s0 j ((OperationFallback result.2).getD d), .set j ((OperationFallback result.2).getD d) fun no => Bool.noConfusion (hpart.symm.trans no), rfl⟩
+                · exact ⟨.mark s0 j _, .set j _ fun no => Bool.noConfusion (hpart.symm.trans no), rfl⟩
+                · exact ⟨.refl _, .refl _, rfl⟩
+                · exact ⟨.refl _, .refl _, rfl⟩
+              obtain ⟨fRest, sRest, tRest⟩ := ih (stepRel.1.mode.trans hpart)
+              exact ⟨stepRel.1.trans fRest, stepRel.2.1.trans sRest, tRest.trans stepRel.2.2⟩
+          · exact ⟨.refl _, .refl _, rfl⟩
+        have preFollows := follows.trans mFollows
+        have sizes : m0.verdicts.val.length = b.plan.items.val.length ∧ m0.statuses.val.length = b.plan.items.val.length ∧
+            m0.effects.val.length = b.plan.items.val.length :=
+          plan_ ▸ ⟨preFollows.places.trans sized.order, preFollows.slots.trans sized.status, preFollows.proposals.trans sized.effects⟩
+        have adds : Adds m plan.operation m0 r := by
           rw [method_] at rows
-          exact requested rows (follows.ordered first) fun i lt =>
+          exact requested rows (preFollows.ordered first) fun i lt =>
             ⟨fun _ e => by cases e; rw [sizes.1]; exact lt, fun _ e => by cases e; rw [sizes.2.1]; exact lt, fun _ e => by cases e; rw [sizes.2.2]; exact lt⟩
-        have before := follows.trans adds.follows
+        have before := preFollows.trans adds.follows
         have onward : Follows r q := by
           refine .trans (q := r') ?_ ?_
           · rcases place with ⟨_, place⟩ | ⟨_, rfl⟩
@@ -760,7 +806,7 @@ theorem batched {p s a m plan q} (h : Batch p s a m plan q) (handled : ∀ t ∈
             obtain ⟨e, rfl⟩ := Option.ne_none_iff_exists'.mp ne
             exact all.failed k ⟨e, at'⟩
           rcases look with ⟨mode, denial⟩ | ⟨_, look, _⟩
-          · exact .inl ⟨all.mode.trans mode, failed fun e => by rw [e] at denial; exact denial⟩
+          · exact .inl ⟨all.mode.trans mode, failed denial⟩
           · refine .inr ⟨?_, ?_, Knows.follows ⟨fun j e => ?_, fun nothing _ => ?_⟩ all⟩
             · have := fun c mc => (look c mc).imp_right fun h =>
                 (⟨fun e => ⟨failed (h.1 e).1, ⟨b.region, by subst setup; exact within, (h.1 e).2⟩⟩, fun ps e => (h.2 ps e).imp_left failed⟩ :
@@ -768,9 +814,9 @@ theorem batched {p s a m plan q} (h : Batch p s a m plan q) (handled : ∀ t ∈
               subst setup; exact this
             · have := asked ok k it (by rw [plan_]; exact at_)
               rw [Nat.zero_add] at this
-              have := this.follows (adds.follows.trans onward) (follows.ordered first)
+              have := this.follows (mFollows.trans (adds.follows.trans onward)) (follows.ordered first)
               subst setup; exact this
-            · change ((w.2.2.val[j.val]?).getD NoVerdict).spares = _
+            · change ((w.2.2.1.val[j.val]?).getD NoVerdict).spares = _
               rw [e, looked.verdict]; rfl
             · obtain ⟨e, at_, h⟩ := looked.effect
               exact ⟨e, at_, .inl (h.elim (·.2) fun h => (h.1 nothing).elim)⟩
@@ -783,7 +829,7 @@ theorem batched {p s a m plan q} (h : Batch p s a m plan q) (handled : ∀ t ∈
             · rw [bad] at at_; cases at_
             · cases at_.symm.trans bad; rw [e] at e'; cases e'
           obtain rfl := (place.resolve_left fun h => fixed h.1).2
-          have quiet := adds.no_destination (quiet (by rw [same]; exact still))
+          have quiet := adds.no_destination (by rw [mTasks]; exact quiet (by rw [same]; exact still))
           rcases last with ⟨_, ts, e, rfl⟩ | ⟨_, rfl⟩
           · exact fun x mx => (appended (P := fun t => ∀ a b c d, t.work ≠ .Destination a b c d) e nofun x mx).elim (quiet x) id
           · exact quiet
@@ -799,7 +845,7 @@ theorem batched {p s a m plan q} (h : Batch p s a m plan q) (handled : ∀ t ∈
                   have free : w.2.1.val[k]? = some none := by rw [Nat.zero_add] at none_; exact before.still none_
                   rw [at'] at free
                   cases Option.some.inj free
-                  refine ((look.resolve_left fun ⟨_, denial⟩ => denial).2.2 rfl).resolve_left fun allow => ?_
+                  refine ((look.resolve_left fun ⟨_, ne⟩ => ne rfl).2.2 rfl).resolve_left fun allow => ?_
                   obtain ⟨_, shape, e⟩ := marked.allows it (List.mem_of_getElem? at_) allow
                   rw [method_] at makes
                   rcases makes with bad | ⟨_, bad, e'⟩
@@ -809,7 +855,7 @@ theorem batched {p s a m plan q} (h : Batch p s a m plan q) (handled : ∀ t ∈
             · rcases last with ⟨mode, ts, e, rfl⟩ | ⟨_, rfl⟩
               · exact .pushed e fun m => Bool.noConfusion (mode.symm.trans m)
               · exact .refl _
-          have all := (spares.trans adds.spares).trans onward
+          have all := ((spares.trans mSpares).trans adds.spares).trans onward
           refine ⟨fun m t mt w' => ?_, fun m i => all.review (all.mode.symm.trans m) i (fine (all.mode.symm.trans m) i)⟩
           have old := all.work (all.mode.symm.trans m) t mt w'
           exact handled t (by subst setup; exact old) w'
@@ -1036,43 +1082,45 @@ theorem arranged_any {s a m plan reply} (h : Prepare s a m plan reply) (marked :
       have first : Outermost p := (outermost_start rfl rfl rfl rfl rfl).says (scheduled_says sch fun no => (no rfl).elim)
       obtain ⟨⟨u, q⟩, aim, h⟩ := h
       have aimed := aim
-      obtain ⟨w, survey, aim⟩ := aim
-      have form := survey.same
-      obtain ⟨missing, found, rows⟩ := survey
-      -- Asking for the operation's own rows takes nothing back.
+      obtain ⟨r0, told0, aim⟩ := aim
+      obtain ⟨missing, found, v, _, rfl⟩ := told0
+      let p0 : Pending := {p with missing, op_hides_missing := v || p.op_hides_missing, hides_missing := v || p.hides_missing}
+      -- Telling whether a row is missing or hidden takes nothing back.
       have kept (gone : p.missing = true) : missing = true := found.mpr (.inl gone)
-      have turn : Follows p {p with missing} := ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ h => ⟨h.1, h.2.imp_left kept⟩, id⟩,
-        ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun _ h => ⟨h.1, h.2.imp_left kept⟩, id, fun h => h.moved rfl rfl rfl rfl rfl (Nat.le_refl _), fun _ => rfl, fun _ => id, fun _ => id⟩, id⟩
-      have ⟨adds, told, missing_⟩ : Adds m plan.operation {p with missing} w ∧ Says p w ∧ w.missing = missing := by
-        rcases rows with ⟨_, rows⟩ | ⟨_, rfl⟩
-        · exact ⟨requested_operation rows, .trans (q := {p with missing}) (.same rfl rfl rfl rfl rfl) (operation_says rows), by rw [rows.only_tasks]⟩
-        · exact ⟨.refl _, .same rfl rfl rfl rfl rfl, rfl⟩
-      have onward : Follows p w := turn.trans adds.follows
-      have asks : ∀ t ∈ w.tasks.val, Ordinary m plan.operation t := fun t mt => (adds.fresh t mt).elim (asks t) id
-      have empty : w.effects.val = [] ∧ w.statuses.val = [] ∧ w.verdicts.val = [] := by rw [form]; exact empty
-      have nothing : NoDestination w.tasks := fun t mt => (asks t mt).keeps.1
-      have plain : NoItems w.tasks := fun t mt => (asks t mt).keeps.2
-      have first : Outermost w := first.says told
+      have turn : Follows p p0 :=
+        ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ h => ⟨h.1, h.2.imp_left kept⟩, id⟩,
+         ⟨rfl, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, fun _ => id, fun _ => id, id, fun _ => id, fun _ h => ⟨h.1, h.2.imp_left kept⟩, id, fun h => h.moved rfl rfl rfl rfl rfl (Nat.le_refl _), fun _ => rfl, fun _ => id, fun _ => id⟩, id⟩
       have report (gone : p.verdict.absent = true) : missing = true ∨ Enforcement.Spares p ∧ p.missing ≠ true ∧ ¬ MissesAnother m plan.operation.val := by
         by_cases yes : missing = true
         · exact .inl yes
         · have spared : ¬ Unspared m plan p := fun bad => yes (found.mpr (.inr ⟨gone, bad⟩))
           exact .inr ⟨Classical.byContradiction fun no => spared (.inr (.inl no)), fun gone => spared (.inl gone), fun other => spared (.inr (.inr other))⟩
-      rcases aim with ⟨is, r, batch, e⟩ | ⟨single, ⟨absent, e⟩ | ⟨here, one⟩⟩
+      rcases aim with ⟨is, r, batch, e⟩ | ⟨single, w, survey, aim⟩
       · cases e
         obtain ⟨same, sound, more, items⟩ := batched batch (fun t mt => (asks t mt).plain) empty.1 empty.2.1 empty.2.2 nothing marked
-        rw [onward.errors, base.errors] at items
-        have ordered := batch_order batch first
-        refine go aimed (onward.toSame.trans same) (sound ∘ onward.sound) (.inr items) (fun gone => ?_) (.inl (more plain)) (.inl (more plain)) ⟨ordered.1, ordered.2.1⟩ (fun _ none_ => ordered.2.2 none_) h
-        refine (report gone).imp (fun yes => ?_) (.imp_left fun spares => ⟨same.allow.trans (onward.allow.trans spares.1), same.kind.trans (onward.kind.trans spares.2)⟩)
-        exact (same.lost False ⟨by rw [form]; exact gone, .inl (missing_.trans yes)⟩).2.resolve_right id
-      · cases e
-        have o := first.says (q := Sole w .NoChange) (.same rfl rfl rfl rfl rfl)
-        exact go (q := Sole w .NoChange) aimed (onward.toSame.trans ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id, id⟩)
-          (fun old => (onward.sound old).moved rfl rfl rfl rfl rfl (by rw [empty.1]; exact Nat.zero_le _))
-          (.inl single) (fun gone => (report gone).imp missing_.trans (.imp_left fun spares => ⟨onward.allow.trans spares.1, onward.kind.trans spares.2⟩))
-          (.inl plain) (.inl plain) ⟨o.worded, o.order⟩ (fun is => (single is).elim) h
-      · cases u with
+        rw [turn.errors, base.errors] at items
+        have ordered := batch_order batch (first.says (.same rfl rfl rfl rfl rfl))
+        refine go aimed (turn.toSame.trans same) (sound ∘ turn.sound) (.inr items) (fun gone => ?_) (.inl (more plain)) (.inl (more plain)) ⟨ordered.1, ordered.2.1⟩ (fun _ none_ => ordered.2.2 none_) h
+        refine (report gone).imp (fun yes => ?_) (.imp_left fun spares => ⟨same.allow.trans (turn.allow.trans spares.1), same.kind.trans (turn.kind.trans spares.2)⟩)
+        exact (same.lost False ⟨gone, .inl yes⟩).2.resolve_right id
+      · have form := survey.same
+        have ⟨adds, told, missing_⟩ : Adds m plan.operation p0 w ∧ Says p w ∧ w.missing = missing := by
+          rcases survey with ⟨_, rows⟩ | ⟨_, rfl⟩
+          · exact ⟨requested_operation rows, .trans (.same (p := p) (q := p0) rfl rfl rfl rfl rfl) (operation_says rows), by rw [rows.only_tasks]⟩
+          · exact ⟨.refl _, .same rfl rfl rfl rfl rfl, rfl⟩
+        have onward : Follows p w := turn.trans adds.follows
+        have asks : ∀ t ∈ w.tasks.val, Ordinary m plan.operation t := fun t mt => (adds.fresh t mt).elim (asks t) id
+        have empty : w.effects.val = [] ∧ w.statuses.val = [] ∧ w.verdicts.val = [] := by rw [form]; exact empty
+        have plain : NoItems w.tasks := fun t mt => (asks t mt).keeps.2
+        have first : Outermost w := first.says told
+        rcases aim with ⟨absent, e⟩ | ⟨here, one⟩
+        · cases e
+          have o := first.says (q := Sole w .NoChange) (.same rfl rfl rfl rfl rfl)
+          exact go (q := Sole w .NoChange) aimed (onward.toSame.trans ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .refl _, id, fun _ => id, id⟩)
+            (fun old => (onward.sound old).moved rfl rfl rfl rfl rfl (by rw [empty.1]; exact Nat.zero_le _))
+            (.inl single) (fun gone => (report gone).imp missing_.trans (.imp_left fun spares => ⟨onward.allow.trans spares.1, onward.kind.trans spares.2⟩))
+            (.inl plain) (.inl plain) ⟨o.worded, o.order⟩ (fun is => (single is).elim) h
+        · cases u with
         | Err e =>
           cases h
           refine .inl (silent ((singular_error one).elim denied_silent fun e => ?_) (.inr (.inr ⟨screen, _, _, _, _, .inr ⟨sch, _, .inl aimed⟩⟩)))

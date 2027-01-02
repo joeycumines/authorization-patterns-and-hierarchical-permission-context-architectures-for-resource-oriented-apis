@@ -769,14 +769,10 @@ fn target_address(binding: &Binding, named: Address) -> Address {
     }
 }
 
-/// What an unknown name in place of a hidden one gives, if the two differ. A
-/// name and its target can have one parent, which hides nothing.
-fn withheld_address(found: &Address, absent: Address) -> Option<Address> {
-    if let (Address::Concrete(target), Address::Concrete(written)) = (found, &absent)
-        && *target == *written
-    {
-        return None;
-    }
+/// What an unknown name in place of a hidden one gives. Kept even when a name
+/// and its target share a parent, since an unknown name is still missing while
+/// a hidden one resolved.
+fn withheld_address(_found: &Address, absent: Address) -> Option<Address> {
     Some(absent)
 }
 

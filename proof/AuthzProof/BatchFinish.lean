@@ -32,9 +32,148 @@ def AddPartial (b : BatchSetup) (p : Pending) :=
       q = {p with tasks := ts})
     (· = p)
 
+/-- An unbindable item of a partial batch can never pass, so a hidden name on that same item ends it as an unknown name would. -/
+def MaskUnboundItem (m : descriptor.Method) (fallback : Option server.Status) (i : Std.Usize) (it : request.Item) (p : Pending) :
+    Pending → Prop :=
+  Pick ((∃ o, p.statuses.val[i.val]? = some o ∧ Faulty o) ∧ ItemUnbound it)
+    (Pick ((VerdictOf p (some i)).concealed = true)
+      (fun q => match (VerdictOf p (some i)).reason with
+        | none => q = p
+        | some d => q = MarkItem p i (fallback.getD d))
+      (Pick (ItemHidesMissing m it)
+        (· = MarkItem p i (fallback.getD (Handler.absent p.domain)))
+        (· = p)))
+    (· = p)
+
+def MaskUnboundTurn (m : descriptor.Method) (fallback : Option server.Status) (i : Std.Usize) (it : request.Item) (p : Pending)
+    (out : Sum Pending Pending) : Prop :=
+  ∃ q, MaskUnboundItem m fallback i it p q ∧ out = .inl q
+
+def MaskUnboundItems (m : descriptor.Method) (plan : request.Plan) (p : Pending) : Pending → Prop :=
+  Pass (MaskUnboundTurn m (OperationFallback p)) (fun x y => y = x) 0 plan.items.val p
+
+theorem MaskUnboundItem.judged {m fb i it p q} (h : MaskUnboundItem m fb i it p q) : Judged p q := by
+  rcases h with ⟨_, ⟨_, h⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩⟩ | ⟨_, rfl⟩
+  · cases hr : (VerdictOf p (some i)).reason with
+    | none => rw [hr] at h; subst h; exact .refl _
+    | some d => rw [hr] at h; subst h; exact ⟨rfl, rfl, by simp [MarkItem]⟩
+  · exact ⟨rfl, rfl, by simp [MarkItem]⟩
+  · exact .refl _
+  · exact .refl _
+
+theorem MaskUnboundItem.slotted {a n cost m fb i it p q} (prior : Slotted a n cost p) (h : MaskUnboundItem m fb i it p q) :
+    Slotted a n cost q := by
+  rcases h with ⟨_, ⟨_, h⟩ | ⟨_, ⟨_, rfl⟩ | ⟨_, rfl⟩⟩⟩ | ⟨_, rfl⟩
+  · cases hr : (VerdictOf p (some i)).reason with
+    | none => rw [hr] at h; subst h; exact prior
+    | some d => rw [hr] at h; subst h; exact prior.mark i _
+  · exact prior.mark i _
+  · exact prior
+  · exact prior
+
+theorem MaskUnboundItems.judged {m plan p q} (h : MaskUnboundItems m plan p q) : Judged p q := by
+  suffices go : ∀ {n xs x y}, Pass (MaskUnboundTurn m (OperationFallback p)) (fun a b => b = a) n xs x y → Judged x y from go h
+  intro n xs x y h
+  induction h with
+  | endAt e => cases e; exact .refl _
+  | stop _ step => obtain ⟨_, _, bad⟩ := step; cases bad
+  | more _ step _ ih =>
+    obtain ⟨_, one, e⟩ := step
+    cases e
+    exact one.judged.trans ih
+
+theorem MaskUnboundItems.slotted {a n cost m plan p q} (prior : Slotted a n cost p) (h : MaskUnboundItems m plan p q) :
+    Slotted a n cost q := by
+  suffices go : ∀ {k xs x y}, Pass (MaskUnboundTurn m (OperationFallback p)) (fun a b => b = a) k xs x y → Slotted a n cost x → Slotted a n cost y from
+    go h prior
+  intro k xs x y h
+  induction h with
+  | endAt e => cases e; exact id
+  | stop _ step => obtain ⟨_, _, bad⟩ := step; cases bad
+  | more _ step _ ih =>
+    obtain ⟨_, one, e⟩ := step
+    cases e
+    exact fun s => ih (one.slotted s)
+
+private theorem choose_fallback (fb : Option server.Status) (st : server.Status) :
+    server.flow.choose_fallback fb st = .ok (fb.getD st) := by
+  cases fb with
+  | none => rfl
+  | some op => simp [server.flow.choose_fallback, Handler.statusClone]
+
+private theorem mask_unbound_item {a n cost} (m : descriptor.Method) (fb : Option server.Status) {p : Pending}
+    (prior : Slotted a n cost p) {i : Std.Usize} (lt : i.val < n) (it : request.Item) :
+    Gives Eq (Pending.mask_unbound_item p m it i fb) (MaskUnboundItem m fb i it p) := by
+  have ltS : i.val < p.statuses.val.length := by rw [prior.statuses]; exact lt
+  have ltV : i.val < p.verdicts.val.length := by rw [prior.order]; exact lt
+  have atS := List.getElem?_eq_getElem ltS
+  have atV := List.getElem?_eq_getElem ltV
+  obtain ⟨w, wrun, wmeans⟩ := is_invalid p.statuses.val[i.val]
+  obtain ⟨u, urun, umeans⟩ := item_unbound it
+  obtain ⟨h, hrun, hmeans⟩ := item_hides_missing m it
+  unfold Pending.mask_unbound_item MaskUnboundItem
+  simp only [alloc.vec.Vec.index_usize_eq, alloc.vec.Vec.deref_eq, Slice.index_usize_of_lt p.statuses i ltS, wrun, bind_ok]
+  cases w with
+  | false =>
+    have no : ¬ ((∃ o, p.statuses.val[i.val]? = some o ∧ Faulty o) ∧ ItemUnbound it) := by
+      simp [atS, ← wmeans]
+    simp only [Bool.false_eq_true, ite_false]
+    rw [pick_false no]; exact ret rfl
+  | true =>
+    simp only [ite_true, urun, bind_ok]
+    cases u with
+    | false =>
+      have no : ¬ ((∃ o, p.statuses.val[i.val]? = some o ∧ Faulty o) ∧ ItemUnbound it) := by
+        simp [← umeans]
+      simp only [Bool.false_eq_true, ite_false]
+      rw [pick_false no]; exact ret rfl
+    | true =>
+      have yes : (∃ o, p.statuses.val[i.val]? = some o ∧ Faulty o) ∧ ItemUnbound it :=
+        ⟨⟨_, atS, wmeans.mp rfl⟩, umeans.mp rfl⟩
+      simp only [ite_true]
+      rw [pick_true yes]
+      simp only [Slice.index_usize_of_lt p.verdicts i ltV, verdict_is_concealed, bind_ok, VerdictOf, atV, Option.getD_some]
+      refine pick (fun _ => ?_) (fun _ => ?_)
+      · simp only [verdict_cause, bind_ok]
+        cases p.verdicts.val[i.val].reason with
+        | none => exact ret rfl
+        | some d =>
+          simp only [Handler.statusClone, choose_fallback, bind_ok, alloc.vec.Vec.index_mut_usize_eq,
+            alloc.vec.Vec.deref_eq, Slice.index_mut_usize_of_lt p.statuses i ltS, MarkItem]
+          exact ret rfl
+      · simp only [hrun, bind_ok]
+        refine pick_iff hmeans (fun _ => ?_) (fun _ => ret rfl)
+        simp only [alloc.string.String.deref, alloc.string.String.as_str, Handler.missing, choose_fallback, bind_ok,
+          alloc.vec.Vec.index_mut_usize_eq, alloc.vec.Vec.deref_eq, Slice.index_mut_usize_of_lt p.statuses i ltS, MarkItem]
+        exact ret rfl
+
+theorem mask_unbound_items {a cost} (m : descriptor.Method) (plan : request.Plan) {p : Pending}
+    (start : Slotted a plan.items.val.length cost p) :
+    Gives Eq (Pending.mask_unbound_items p m plan) (MaskUnboundItems m plan p) := by
+  unfold Pending.mask_unbound_items MaskUnboundItems
+  simp only [operation_fallback, bind_ok]
+  let fb := OperationFallback p
+  let inv := fun (_ : Nat) (_ : List request.Item) (x : Pending) => Slotted a plan.items.val.length cost x
+  have law : PassLaw plan.items Prod.mk id (fun x => Pending.mask_unbound_items_loop.body m plan fb x.1 x.2)
+      (MaskUnboundTurn m fb) (fun x y => y = x) inv (Slotted a plan.items.val.length cost) := by
+    constructor
+    · rintro x i last prior
+      have stop : ¬ i < alloc.vec.Vec.len plan.items :=
+        mt ShapeBound.below.mp (Nat.not_lt.mpr (Nat.le_of_eq last.symm))
+      exact ⟨by simp only [Pending.mask_unbound_items_loop.body, stop, ite_false]; exact ret rfl, fun _ e => e ▸ prior⟩
+    rintro x i j it xs atX inc prior
+    obtain ⟨lt, _⟩ := List.getElem?_eq_some_iff.mp atX
+    have test : i < alloc.vec.Vec.len plan.items := ShapeBound.below.mpr lt
+    refine ⟨?_, fun _ ⟨_, one, e⟩ => by cases e; exact one.slotted prior, fun _ ⟨_, _, bad⟩ => by cases bad⟩
+    unfold MaskUnboundTurn
+    simp only [Pending.mask_unbound_items_loop.body, test, ite_true, index_known atX, bind_ok]
+    exact bind_fact (mask_unbound_item m fb prior lt it) (fun _ _ => known (advance_known i j inc) (ret .more))
+  exact (law.exact p start plan.items.bound).1
+
 def AfterScheduling (b : BatchSetup) (answer : Decisions) (out : Pending) :=
   if answer.1 then
-    ∃ r, RequestsResources b.server b.authority b.method b.plan b.region b.denial answer.2 r ∧
+    ∃ m0, Pick (answer.2.partial = true) (MaskUnboundItems b.method b.plan answer.2) (· = answer.2) m0 ∧
+    ∃ r, RequestsResources b.server b.authority b.method b.plan b.region b.denial m0 r ∧
     ∃ q, Pick (b.method.address = none ∨ Shaped b.method .BatchCreate)
       (Destinations b.server.store.catalog b.method b.plan r) (· = r) q ∧
       b.AddPartial q out
@@ -64,8 +203,10 @@ theorem after_framed {b : BatchSetup} {cost} (ready : ReadyForItems b cost)
   have := call_room
   unfold AfterScheduling at step
   split at step
-  · obtain ⟨r,rows,q,⟨_,places⟩ | ⟨_,rfl⟩,done⟩ := step
-    all_goals have read := (request_resources b.server b.authority b.method b.plan b.region b.denial prior ready.size
+  · obtain ⟨m0, masked, r, rows, q, ⟨_, places⟩ | ⟨_, rfl⟩, done⟩ := step
+    all_goals have pre : Slotted b.authority b.plan.items.val.length (cost + 2*CheckCount b.plan.items.val) m0 :=
+      masked.elim (fun h => h.2.slotted prior) (fun h => h.2 ▸ prior)
+    all_goals have read := (request_resources b.server b.authority b.method b.plan b.region b.denial pre ready.size
       ready.operation ready.checks (by omega)).2 _ rows
     · have post := (batch_destinations b.server.store.catalog b.method b.plan read ready.size ready.checks ready.named
         (by omega)).2 q places
@@ -129,15 +270,33 @@ theorem finish {b cost} (ready : ReadyForItems b cost)
     cases flag with
     | false => exact ret rfl
     | true =>
-      have bound := staged.queue.size
-      dsimp only at bound
-      obtain ⟨asks,asked⟩ := request_resources b.server b.authority b.method b.plan b.region b.denial staged ready.size
-        ready.operation ready.checks (by omega)
       conv => arg 3;ext; simp only [AfterScheduling,ite_true]
-      have join (q : Pending) (room : q.tasks.val.length+1 < UScalarTy.Usize.size) :
-          Gives (EndsAt pack) (b.AddPartialCall q) (b.AddPartial q) := add_partial room
       dsimp only
       rw [ite_eq_left rfl]
+      have masked : Gives Eq (if state.partial then Pending.mask_unbound_items state b.method b.plan else Result.ok state)
+          (Pick (state.partial = true) (MaskUnboundItems b.method b.plan state) (· = state)) :=
+        pick (fun _ => mask_unbound_items b.method b.plan staged) (fun _ => ret rfl)
+      let afterMask : Pending → Result (ControlFlow Cursor _) := fun m0 => do
+        let self2 ← Pending.request_resources m0 b.server b.authority b.method b.plan b.region b.denial
+        let self3 ←
+          if core.option.Option.is_none b.method.address then
+            Pending.batch_destinations self2 b.server.store.catalog b.method b.plan
+          else do
+            let b15 ← descriptor.Method.is_standard b.method .BatchCreate
+            if b15 then Pending.batch_destinations self2 b.server.store.catalog b.method b.plan
+            else Result.ok self2
+        b.AddPartialCall self3
+      refine via (y := (if state.partial then Pending.mask_unbound_items state b.method b.plan else Result.ok state) >>= afterMask)
+        (by cases state.partial <;> simp [afterMask, AddPartialCall, pack, destined]) (bind_fact masked (fun m0 hmask => ?_))
+      dsimp only [afterMask]
+      clear afterMask
+      have pre : Slotted b.authority b.plan.items.val.length (cost + 2*CheckCount b.plan.items.val) m0 :=
+        hmask.elim (fun h => h.2.slotted staged) (fun h => h.2 ▸ staged)
+      have bound := pre.queue.size
+      obtain ⟨asks,asked⟩ := request_resources b.server b.authority b.method b.plan b.region b.denial pre ready.size
+        ready.operation ready.checks (by omega)
+      have join (q : Pending) (room : q.tasks.val.length+1 < UScalarTy.Usize.size) :
+          Gives (EndsAt pack) (b.AddPartialCall q) (b.AddPartial q) := add_partial room
       refine bind_fact asks (fun read rows => ?_)
       have readable := asked read rows
       have sized := readable.queue.size

@@ -16,7 +16,7 @@ def EmptyBatch (b : BatchSetup) : Pending → Prop :=
   match b.plan.blank with
   | none => (· = b.deferred base)
   | some blank => Pick (ReportsUnbindable b.region blank b.authority.rules.val (Boundaries b.server))
-      (fun q => ∃ r, RequestsByOperation b.server.store.catalog b.method b.plan {base with invalid := true} r ∧
+      (fun q => ∃ r, RequestsByOperation b.server.store.catalog b.method b.plan {base with invalid := true, unbound := true} r ∧
         Pick (r.partial = true) (· = r) (RequestsParent r b.server.store.catalog b.plan b.denial) q) (· = b.deferred base)
 
 def Batch (p : Pending) (s : server.Server) (a : server.Authority)
@@ -62,7 +62,7 @@ theorem EmptyBatch.slotted {b : BatchSetup} {cost q} (h : EmptyBatch b q) (base 
   cases blank : b.plan.blank <;> rw [blank] at h <;> dsimp only at h
   · subst h; exact stops
   rcases h with ⟨_,r,operation,h⟩ | ⟨_,rfl⟩
-  · have told : Slotted b.authority 0 cost {b.frame b.start with invalid := true} := { start with }
+  · have told : Slotted b.authority 0 cost {b.frame b.start with invalid := true, unbound := true} := { start with }
     have first := told.held (operation.keeps told.queue).held
     have checks : ChecksOnly r.tasks := operation.checks_only base.outer
     rcases h with ⟨_,rfl⟩ | ⟨_,h⟩
@@ -101,13 +101,14 @@ theorem batch {p a m plan cost} (s : server.Server) (h : BatchInputs p a m plan 
       let b : BatchSetup := ⟨p,s,a,m,plan,key,diag,region,mode⟩
       have cap := h.space; have := call_room
       unfold Work RowWork at cap
-      have told : Slotted a 0 cost {b.frame b.start with invalid := true} :=
+      have told : Slotted a 0 cost {b.frame b.start with invalid := true, unbound := true} :=
         ⟨h.base.queue,List.length_eq_zero_iff.mpr h.base.statuses,List.length_eq_zero_iff.mpr h.base.order,
           List.length_eq_zero_iff.mpr h.base.effects,h.base.alerts,h.base.parents,h.base.opened⟩
       refine bind_fact (request_by_operation s.store.catalog m plan h.size h.operation told.queue told.opened (by omega))
         (fun r asked => ?_)
       have first := told.held (asked.keeps told.queue).held
       exact pick (fun _ => ret rfl) (fun _ => request_parent s plan diag first.queue (by omega) first.opened)
+  refine known (operation_fallback _) ?_
   obtain ⟨_,q,run,rfl,spec⟩ := (screened (h.ready s chosen diag region mode ne)).1
   refine known run ?_
   exact ⟨q,q,rfl,rfl,spec⟩

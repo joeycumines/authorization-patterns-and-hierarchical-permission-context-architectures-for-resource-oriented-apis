@@ -283,13 +283,13 @@ theorem binds_one {b p text aliases x y} (h : BindsName AddressRead b p text ali
 theorem blocked_same {s m a item} {c k : request.Check} (e : { k with reported := c.reported } = c) (h : CheckBlocked s m a item c) : CheckBlocked s m a item k := by
   rw [← e] at h; exact h
 
-/-- Request `i` gets nothing. The whole call is refused, or, where requests succeed or fail apart, this one is denied. A partial batch whose
-    guard is checked on the call as a whole is refused with it. -/
+/-- Request `i` gets nothing. The whole call is refused, or, where requests succeed or fail apart, this one fails with a denial or the
+    operation's concealed fallback. A partial batch whose guard is checked on the call as a whole is refused with it. -/
 def Withheld (s : server.Server) (a : server.Authority) (m : descriptor.Method) (per : Bool) (p : request.Plan) (i : Nat) (r : Reply) : Prop :=
   (¬ AdviceOffer.Apart m p → AdviceAgreed.Barred s a m p r) ∧
   (AdviceOffer.Apart m p → ∀ work out, work.statuses.val = [] → Batch work s a m p out → p.items.val ≠ [] →
     ∃ (b : BatchSetup) (v : BatchSetup.Slots), b.plan = p ∧ b.Finish v out ∧
-      if per then ∃ st, v.2.1.val[i]? = some st ∧ IsDenial st else ∃ c ∈ p.operation.val, CheckBlocked s m a false c)
+      if per then ∃ st, v.2.1.val[i]? = some st ∧ (IsDenial st ∨ b.opFallback = st ∧ st ≠ none) else ∃ c ∈ p.operation.val, CheckBlocked s m a false c)
 
 /-- The laws of an answer are stated beside a client's view. Only its catalog matters here. -/
 private def view (s : server.Server) : client.Advice := ⟨s.store.catalog, alloc.vec.Vec.new _, ⟨⟨0, by decide⟩, ⟨0, by decide⟩⟩, .GrantShaped⟩
@@ -307,8 +307,9 @@ theorem withheld {s : server.Server} {a m call aliases p r per i c} (bound : Ful
   · intro apart work out fresh batch items
     obtain ⟨key, _, denial, _, mode, part, region, _, ⟨none_, _⟩ | ⟨_, pass⟩⟩ := batch
     · exact (items none_).elim
-    obtain ⟨v, ⟨sts, stat, ruled⟩, finish⟩ := partial_statuses (b := ⟨work, s, a, m, p, key, denial, region, mode⟩) (part.mpr ((apart_partial (c := view s) bound).mp apart)) pass
-    refine ⟨_, v, rfl, finish, ?_⟩
+    let b : BatchSetup := ⟨work, s, a, m, p, key, denial, region, mode⟩
+    obtain ⟨v, ⟨sts, stat, ruled⟩, finish⟩ := partial_statuses (b := b) (part.mpr ((apart_partial (c := view s) bound).mp apart)) pass
+    refine ⟨b, v, rfl, finish, ?_⟩
     have start : v.2.1.val = sts := by rw [stat]; change work.statuses.val ++ sts = sts; rw [fresh]; rfl
     unfold Checks at checked
     split at checked
@@ -317,9 +318,17 @@ theorem withheld {s : server.Server} {a m call aliases p r per i c} (bound : Ful
       have lt := (List.getElem?_eq_some_iff.mp at_).1
       have lt' : i < sts.length := by rw [← ruled.length_eq]; exact lt
       have at' := List.getElem?_eq_getElem lt'
-      have law := PlanPairs.each_at ruled at_ at'
+      obtain ⟨raw, u, law, _, hst⟩ := PlanPairs.each_at ruled at_ at'
       obtain ⟨st, same, denied, _⟩ := refused_item mk (blocked_same e (blocked true)) law
-      exact ⟨_, at', denied⟩
+      refine ⟨_, at', ?_⟩
+      rw [hst]
+      unfold ItemFallback
+      cases hfb : b.opFallback with
+      | none => exact .inl denied
+      | some fb =>
+        dsimp only
+        rw [ite_eq_left (.inl denied)]
+        exact .inr ⟨rfl, nofun⟩
     · rw [ite_eq_right ‹_›]
       obtain ⟨k, mk, e⟩ := checked
       exact ⟨k, mk, blocked_same e (blocked false)⟩

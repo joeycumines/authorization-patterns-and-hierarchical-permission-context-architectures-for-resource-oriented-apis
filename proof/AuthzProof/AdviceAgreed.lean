@@ -73,11 +73,13 @@ variable {b : BatchSetup}
 /-- A batch whose items succeed or fail apart gives each its own status, in order. -/
 theorem partial_statuses {out} (apart : b.partialMode = true) (h : BatchSetup.NonemptyBatch b out) :
     ∃ v : BatchSetup.Slots, (∃ sts, v.2.1.val = b.start.2.1.val ++ sts ∧
-      List.Forall₂ (fun it st => ItemStatus b.server b.method b.region it b.authority b.initial.domain b.key st) b.plan.items.val sts) ∧
+      List.Forall₂ (fun it st => ∃ raw u, ItemStatus b.server b.method b.region it b.authority b.initial.domain b.key raw ∧
+        (u = true ↔ ItemUnbound it) ∧ st = ItemFallback b.opFallback raw it u) b.plan.items.val sts) ∧
       BatchSetup.Finish b v out := by
   unfold BatchSetup.NonemptyBatch at h
   suffices ∀ (its : List request.Item) n (v : BatchSetup.Slots), Pass b.Turn b.Finish n its v out → ∃ w : BatchSetup.Slots, (∃ sts, w.2.1.val = v.2.1.val ++ sts ∧
-      List.Forall₂ (fun it st => ItemStatus b.server b.method b.region it b.authority b.initial.domain b.key st) its sts) ∧ BatchSetup.Finish b w out from
+      List.Forall₂ (fun it st => ∃ raw u, ItemStatus b.server b.method b.region it b.authority b.initial.domain b.key raw ∧
+        (u = true ↔ ItemUnbound it) ∧ st = ItemFallback b.opFallback raw it u) its sts) ∧ BatchSetup.Finish b w out from
     this _ _ _ h
   intro its
   induction its with
@@ -86,15 +88,29 @@ theorem partial_statuses {out} (apart : b.partialMode = true) (h : BatchSetup.No
     intro n v h
     cases h with
     | stop _ turn =>
-      obtain ⟨_, _, ⟨⟨no, _⟩, _⟩ | ⟨_, _, _, _, _, _, _, _, _, bad⟩⟩ := turn
+      obtain ⟨_, _, _, _, _, _, ⟨⟨no, _⟩, _⟩ | ⟨_, _, _, _, _, _, _, _, _, bad⟩⟩ := turn
       · rw [apart] at no; cases no
       · cases bad
     | more _ turn rest =>
-      obtain ⟨st, law, ⟨_, bad⟩ | ⟨_, statuses, grew, _, _, _, _, _, _, eq⟩⟩ := turn
+      obtain ⟨u, hu, _, _, st, law, ⟨_, bad⟩ | ⟨_, statuses, grew, _, _, _, _, _, _, eq⟩⟩ := turn
       · cases bad
       cases eq
       obtain ⟨w, ⟨sts, same, each⟩, done⟩ := ih _ _ rest
-      exact ⟨w, ⟨st :: sts, by rw [same]; change statuses.val ++ sts = _; rw [grew]; simp, .cons law each⟩, done⟩
+      exact ⟨w, ⟨ItemFallback b.opFallback st it u :: sts, by rw [same]; change statuses.val ++ sts = _; rw [grew]; simp,
+        .cons ⟨st, u, law, hu, rfl⟩ each⟩, done⟩
+
+private theorem fallback_not_denial {p : Pending} (open_ : p.verdict.concealed = false)
+    {st : Option server.Status} (no : ¬ IsDenial st) (it : request.Item) (u : Bool) :
+    ¬ IsDenial (ItemFallback (OperationFallback p) st it u) := by
+  unfold ItemFallback OperationFallback
+  cases p.partial <;> cases p.op_hides_missing <;>
+    simp only [open_, Bool.false_eq_true, ite_true, ite_false]
+  · exact no
+  · exact no
+  · exact no
+  · split_ifs
+    · rintro ⟨_, _, _, bad⟩; cases bad
+    · exact no
 
 /-- Nothing has been refused yet, for the call or for any item. -/
 def Unrefused (p : Pending) : Prop := ∀ item, Unhurt p item
@@ -102,15 +118,16 @@ def Unrefused (p : Pending) : Prop := ∀ item, Unhurt p item
 /-- A batch decided as one passes whole when every item of it was allowed: nothing is denied and no policy work is left. -/
 theorem allowed_batch {out} (canon : ∀ r ∈ b.authority.rules.val, Canonical r.scope)
     (all : ∀ it ∈ b.plan.items.val, (∀ c ∈ it.checks.val, Clears b.server b.method b.authority c) ∧ ¬ Unnamed it)
-    (base : ∀ (v : BatchSetup.Slots) ws, v.2.2.val = b.start.2.2.val ++ ws → (∀ w ∈ ws, ∃ spares, w = Unheard spares) → Unrefused (b.frame v)) (h : BatchSetup.NonemptyBatch b out) :
+    (base : ∀ (v : BatchSetup.Slots) ws, v.2.2.1.val = b.start.2.2.1.val ++ ws → (∀ w ∈ ws, ∃ spares, w = Unheard spares) → Unrefused (b.frame v)) (h : BatchSetup.NonemptyBatch b out) :
     ∃ v : BatchSetup.Slots, (∃ sts, v.2.1.val = b.start.2.1.val ++ sts ∧ sts.length = b.plan.items.val.length ∧ ∀ st ∈ sts, ¬ IsDenial st) ∧
-      (∃ ws, v.2.2.val = b.start.2.2.val ++ ws ∧ ∀ w ∈ ws, ∃ spares, w = Unheard spares) ∧ ∃ w, Calm (b.frame v) w ∧ BatchSetup.AfterScheduling b (true, w) out := by
+      (∃ ws, v.2.2.1.val = b.start.2.2.1.val ++ ws ∧ ∀ w ∈ ws, ∃ spares, w = Unheard spares) ∧ ∃ w, Calm (b.frame v) w ∧ BatchSetup.AfterScheduling b (true, w) out := by
   unfold BatchSetup.NonemptyBatch at h
   have calm {it st} (m : it ∈ b.plan.items.val) (law : ItemStatus b.server b.method b.region it b.authority b.initial.domain b.key st) : ¬ IsDenial st := by
     exact (allowed_item canon (all it m).1 (all it m).2 law).1
+  have openOp : (b.frame b.start).verdict.concealed = false := (base b.start [] (by simp) (by simp) none).2
   have screened : ∀ (its : List request.Item) n (v : BatchSetup.Slots), (∀ it ∈ its, it ∈ b.plan.items.val) → Pass b.Turn b.Finish n its v out →
       ∃ w : BatchSetup.Slots, (∃ sts, w.2.1.val = v.2.1.val ++ sts ∧ sts.length = its.length ∧ ∀ st ∈ sts, ¬ IsDenial st) ∧
-        (∃ ws, w.2.2.val = v.2.2.val ++ ws ∧ ∀ w ∈ ws, ∃ spares, w = Unheard spares) ∧ BatchSetup.Finish b w out := by
+        (∃ ws, w.2.2.1.val = v.2.2.1.val ++ ws ∧ ∀ w ∈ ws, ∃ spares, w = Unheard spares) ∧ BatchSetup.Finish b w out := by
     intro its
     induction its with
     | nil => intro n v _ h; cases h with | endAt h => exact ⟨v, ⟨[], by simp, rfl, by simp⟩, ⟨[], by simp, by simp⟩, h⟩
@@ -119,18 +136,18 @@ theorem allowed_batch {out} (canon : ∀ r ∈ b.authority.rules.val, Canonical 
       have here := sub it List.mem_cons_self
       cases h with
       | stop _ turn =>
-        obtain ⟨_, law, ⟨⟨_, bad⟩, _⟩ | ⟨_, _, _, _, _, _, _, _, _, bad⟩⟩ := turn
+        obtain ⟨_, _, _, _, _, law, ⟨⟨_, bad⟩, _⟩ | ⟨_, _, _, _, _, _, _, _, _, bad⟩⟩ := turn
         · exact (calm here law bad).elim
         · cases bad
       | more _ turn rest =>
-        obtain ⟨st, law, ⟨_, bad⟩ | ⟨_, statuses, grew, verdicts, more, _, _, _, _, eq⟩⟩ := turn
+        obtain ⟨u, _, _, _, st, law, ⟨_, bad⟩ | ⟨_, statuses, grew, verdicts, more, _, _, _, _, eq⟩⟩ := turn
         · cases bad
         cases eq
         obtain ⟨w, ⟨sts, same, len, each⟩, ⟨ws, fresh, unheard⟩, done⟩ := ih _ _ (fun it m => sub it (List.mem_cons_of_mem _ m)) rest
-        refine ⟨w, ⟨st :: sts, by rw [same]; change statuses.val ++ sts = _; rw [grew]; simp, by simp [len], fun x mx => ?_⟩,
+        refine ⟨w, ⟨ItemFallback b.opFallback st it u :: sts, by rw [same]; change statuses.val ++ sts = _; rw [grew]; simp, by simp [len], fun x mx => ?_⟩,
           ⟨Unheard it.allow_missing :: ws, by rw [fresh]; change verdicts.val ++ _ = _; rw [more]; simp, fun x mx => ?_⟩, done⟩
         rcases List.mem_cons.mp mx with rfl | mx
-        · exact calm here law
+        · exact fallback_not_denial openOp (calm here law) it u
         · exact each x mx
         · exact (List.mem_cons.mp mx).elim (fun e => ⟨_, e⟩) (unheard x)
   obtain ⟨v, statuses, verdicts, result, scheduled, after⟩ := screened _ _ _ (fun _ m => m) h
@@ -166,12 +183,12 @@ theorem refused_batch {out it c} (whole : b.partialMode = false) (mi : it ∈ b.
     intro n v m h
     cases h with
     | stop _ turn =>
-      obtain ⟨_, _, ⟨_, eq⟩ | ⟨_, _, _, _, _, _, _, _, _, bad⟩⟩ := turn
-      · cases eq; exact ⟨v, rfl⟩
+      obtain ⟨_, _, _, _, _, _, ⟨_, eq⟩ | ⟨_, _, _, _, _, _, _, _, _, bad⟩⟩ := turn
+      · cases eq; exact ⟨_, rfl⟩
       · cases bad
     | more _ turn rest =>
       rcases List.mem_cons.mp m with rfl | m
-      · obtain ⟨st, law, ⟨_, bad⟩ | ⟨pass, _⟩⟩ := turn
+      · obtain ⟨_, _, _, _, st, law, ⟨_, bad⟩ | ⟨pass, _⟩⟩ := turn
         · cases bad
         · exact (pass ⟨whole, (refused_item mc blocked law).elim fun _ h => h.2.1⟩).elim
       · exact ih _ _ m rest
@@ -563,17 +580,17 @@ theorem allowed_answer {out} (known : Described c.catalog) (same : Unchanged wor
   have own : ∀ jt ∈ q.items.val, (∀ c ∈ jt.checks.val, Clears s m a c) ∧ ¬ Unnamed jt := fun jt mj => by
     obtain ⟨it, mi, slot⟩ := ProjectionServer.behind pair.items jt mj
     exact ⟨fun c mc => clear c (List.mem_append_right _ (List.mem_flatMap.mpr ⟨jt, mj, mc⟩)), named_across slot (named it mi) (told it mi)⟩
-  have base (v : BatchSetup.Slots) ws (order : v.2.2.val = work.verdicts.val ++ ws) (unheard : ∀ w ∈ ws, ∃ spares, w = Unheard spares) :
+  have base (v : BatchSetup.Slots) ws (order : v.2.2.1.val = work.verdicts.val ++ ws) (unheard : ∀ w ∈ ws, ∃ spares, w = Unheard spares) :
       Unrefused (BatchSetup.frame ⟨work, s, a, m, q, key, denial, region, mode⟩ v) := fun item => by
     cases item with
     | none => exact free none
     | some i =>
-      obtain ⟨_, here⟩ : ∃ spares, (v.2.2.val[i.val]?).getD NoVerdict = Unheard spares := by
+      obtain ⟨_, here⟩ : ∃ spares, (v.2.2.1.val[i.val]?).getD NoVerdict = Unheard spares := by
         rw [order, fresh, List.nil_append]
         cases at_ : ws[i.val]? with
         | none => exact ⟨false, rfl⟩
         | some w => exact unheard w (List.mem_of_getElem? at_)
-      change ((v.2.2.val[i.val]?).getD NoVerdict).refused = false ∧ ((v.2.2.val[i.val]?).getD NoVerdict).concealed = false
+      change ((v.2.2.1.val[i.val]?).getD NoVerdict).refused = false ∧ ((v.2.2.1.val[i.val]?).getD NoVerdict).concealed = false
       rw [here]; exact ⟨rfl, rfl⟩
   obtain ⟨v, ⟨sts, stat, len, quiet⟩, ⟨ws, verdicts, unheard⟩, w, still, after⟩ := allowed_batch (b := ⟨work, s, a, m, q, key, denial, region, mode⟩) canon own base pass
   have stat : v.2.1.val = sts := by rw [stat]; change work.statuses.val ++ sts = sts; rw [none_]; rfl
@@ -651,13 +668,14 @@ theorem refused_answer {v out} (known : Described c.catalog) (same : Unchanged w
     rw [AdviceOffer.BlankChecks, pair.blank.mpr none_] at mc
     cases mc
 
-/-- What a partial batch's offer says of each item: an allowed item is not denied; a refused item is
-    denied, unless one of the call's own checks already refuses the call. -/
+/-- What a partial batch's offer says of each item: an allowed item is not denied (unless the operation's own hidden
+    alias already conceals it); a refused item fails (denied or masked by the operation's hidden-alias fallback),
+    unless one of the call's own checks already refuses the call. -/
 def ItemsAgree (s : server.Server) (a : server.Authority) (m : descriptor.Method) (p q : request.Plan) (vs : alloc.vec.Vec client.Verdict) (r : Reply) : Prop :=
   Prepare s a m q r ∧ ∀ work w, work.statuses.val = [] → Batch work s a m q w → q.items.val ≠ [] → ∃ (b : BatchSetup) (v : BatchSetup.Slots), b.plan = q ∧ b.Finish v w ∧
     ∀ (i : Nat) (v' : client.Verdict) (st : Option server.Status), vs.val[i]? = some v' → v.2.1.val[i]? = some st →
-      (v' = .Allow → (∀ it, p.items.val[i]? = some it → Known it) → ¬ IsDenial st) ∧
-      (v' = .DenyPolicy ∨ v' = .DenyCeiling → IsDenial st ∨ ∃ c ∈ q.operation.val, CheckBlocked s m a false c)
+      (v' = .Allow → (∀ it, p.items.val[i]? = some it → Known it) → work.verdict.concealed = false → ¬ IsDenial st) ∧
+      (v' = .DenyPolicy ∨ v' = .DenyCeiling → IsDenial st ∨ (b.opFallback = st ∧ st ≠ none) ∨ ∃ c ∈ q.operation.val, CheckBlocked s m a false c)
 
 /-- **Each item of a partial batch gets the status its offer promised.** -/
 theorem partial_answer {op vs} (known : Described c.catalog) (same : Unchanged world c s a) (canon : ∀ r ∈ a.rules.val, Canonical r.scope)
@@ -681,21 +699,28 @@ theorem partial_answer {op vs} (known : Described c.catalog) (same : Unchanged w
   have ij : i < q.items.val.length := by rw [← pair.items.length_eq]; exact ii
   have promise := PlanPairs.each_at each (List.getElem?_eq_getElem ii) hv
   have slot := PlanPairs.each_at pair.items (List.getElem?_eq_getElem ii) (List.getElem?_eq_getElem ij)
-  have law := PlanPairs.each_at ruled (List.getElem?_eq_getElem ij) hs
+  obtain ⟨raw, u, law, _, rfl⟩ := PlanPairs.each_at ruled (List.getElem?_eq_getElem ij) hs
   have mj := List.getElem_mem ij
   have across := item_across pair slot
-  refine ⟨fun e told => ?_, fun e => ?_⟩
+  refine ⟨fun e told openOp => ?_, fun e => ?_⟩
   · obtain ⟨_, _, named, _, permitted⟩ := promise.1 e
     have clear := permitted_cleared same across.2 permitted
-    exact (allowed_item canon (fun c mc => clear c (List.mem_append_right _ mc)) (named_across slot named (told _ (List.getElem?_eq_getElem ii))) law).1
+    have no := (allowed_item canon (fun c mc => clear c (List.mem_append_right _ mc)) (named_across slot named (told _ (List.getElem?_eq_getElem ii))) law).1
+    exact fallback_not_denial (p := BatchSetup.frame ⟨work, s, a, m, q, key, denial, region, mode⟩ (BatchSetup.start ⟨work, s, a, m, q, key, denial, region, mode⟩)) openOp no _ u
   · have ⟨k, mk, blocked⟩ : ∃ k ∈ q.operation.val ++ q.items.val[i].checks.val, ∀ item, CheckBlocked s m a item k := by
       rcases e with e | e
       · exact rejected_blocked same across.1 (promise.2.1 e)
       · exact beyond_blocked across.1 (promise.2.2 e)
     rcases List.mem_append.mp mk with mk | mk
-    · exact .inr ⟨k, mk, blocked _⟩
+    · exact .inr (.inr ⟨k, mk, blocked _⟩)
     · obtain ⟨_, _, denied, _⟩ := refused_item mk (blocked _) law
-      exact .inl denied
+      unfold ItemFallback
+      cases hfb : BatchSetup.opFallback ⟨work, s, a, m, q, key, denial, region, mode⟩ with
+      | none => exact .inl denied
+      | some fb =>
+        dsimp only
+        rw [ite_eq_left (.inl denied)]
+        exact .inr (.inl ⟨rfl, nofun⟩)
 
 /-- What each verdict of an offer says about the answer `out` the server gives the same call. The client
     bound its plan `under` what it was told of the call's aliases, the server with the `aliases` it verified. -/

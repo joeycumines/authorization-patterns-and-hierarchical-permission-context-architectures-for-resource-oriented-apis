@@ -53,16 +53,16 @@ theorem hides (cs : Checks) : Tests (server.flow.hides cs) (Hides cs.val) := by
     simp [server.flow.hides_loop.body,core.slice.iter.IteratorSliceIter.next_cons,seen,core.option.Option.is_some]
 
 /-- The item names what the caller may not see, or what does not exist and need not. Its answer may not show which. -/
-def Veiled (it : request.Item) : Prop := Hides it.checks.val ∨ it.allow_missing = true ∧ NamesNothing it.address it.checks.val
+def Veiled (it : request.Item) : Prop := it.hidden = true ∨ Hides it.checks.val ∨ it.allow_missing = true ∧ NamesNothing it.address it.checks.val
 
 theorem is_veiled (it : request.Item) : Tests (server.flow.is_veiled it) (Veiled it) := by
   obtain ⟨b,run,means⟩ := hides it.checks
   obtain ⟨n,nothing,says⟩ := names_nothing it.address it.checks
   unfold server.flow.is_veiled Veiled
-  cases b <;> cases spares : it.allow_missing <;>
+  cases hid : it.hidden <;> cases b <;> cases spares : it.allow_missing <;>
     simp [Tests,alloc.vec.Vec.deref_eq,run,nothing,← means,← says]
 
-def VeilsAny (plan : request.Plan) : Prop := (∃ it ∈ plan.items.val, Veiled it) ∨ Hides plan.operation.val
+def VeilsAny (plan : request.Plan) : Prop := (∃ it ∈ plan.items.val, Veiled it) ∨ plan.hidden = true ∨ Hides plan.operation.val
 
 /-- The caller holds every key that the items need throughout the region of the batch. -/
 def HoldsThroughout (s : server.Server) (a : server.Authority) (plan : request.Plan) (region : Option domain.Pattern) : Prop :=
@@ -72,11 +72,15 @@ private theorem veils_any (plan : request.Plan) : Tests (server.flow.veils_any p
   obtain ⟨b,last,outer⟩ := hides plan.operation
   unfold server.flow.veils_any VeilsAny
   simp only [core.slice.Slice.iter,alloc.vec.Vec.deref_eq,bind_ok]
-  change Tests (iterate (fun it => server.flow.veils_any_loop.body plan.operation it) (plan.items.val.length + 1) ⟨plan.items.val⟩) _
+  change Tests (iterate (fun it => server.flow.veils_any_loop.body plan.operation plan.hidden it) (plan.items.val.length + 1) ⟨plan.items.val⟩) _
   induction plan.items.val with
   | nil =>
-    exact ⟨b,iterate_done (by simp [server.flow.veils_any_loop.body,core.slice.iter.IteratorSliceIter.next_nil,
-      alloc.vec.Vec.deref_eq,last]),by simpa using outer⟩
+    cases hid : plan.hidden with
+    | true =>
+      exact ⟨true,iterate_done (by simp [server.flow.veils_any_loop.body,core.slice.iter.IteratorSliceIter.next_nil]),by simp⟩
+    | false =>
+      exact ⟨b,iterate_done (by simp [server.flow.veils_any_loop.body,core.slice.iter.IteratorSliceIter.next_nil,
+        alloc.vec.Vec.deref_eq,last]),by simpa using outer⟩
   | cons it rest ih =>
     obtain ⟨v,run,means⟩ := is_veiled it
     cases v with
@@ -137,11 +141,10 @@ def AsksAddress (address : Option request.Address) (diag : server.Status) (p : P
   | some (.Concrete n) => Pick (¬ upserts ∧ Represented cat n) (RequestsPresence p n diag item true) (· = p)
   | _ => (· = p)
 
-/-- A check can be on another name than the one that the unit acts on. What it creates need not exist, and what is hidden may
-    not be reported. -/
+/-- A check can be on another name than the one that the unit acts on. What it creates need not exist. -/
 def AsksCheck (c : request.Check) (p : Pending) : Pending → Prop :=
   match c.address with
-  | .Concrete n => Pick (c.hidden = none ∧ ¬ CreatesTarget c ∧ ¬ (upserts ∧ OnAddressed m c) ∧ Represented cat n)
+  | .Concrete n => Pick (¬ CreatesTarget c ∧ ¬ (upserts ∧ OnAddressed m c) ∧ Represented cat n)
       (fun q => ∃ d, Denial.ForCheck p.domain c d ∧ ∃ addressed : Bool, (addressed = true ↔ OnAddressed m c) ∧
         RequestsPresence p n d item addressed q) (· = p)
   | _ => (· = p)
@@ -151,15 +154,13 @@ def RequestsNamed (address : Option request.Address) (cs : List request.Check) (
   ∃ r, AsksAddress cat upserts item address diag p r ∧ Threads (AsksCheck cat m upserts item) cs r q
 end
 
-def Openly (hidden : Bool) (address : Option request.Address) : Option request.Address := if hidden then none else address
-
 def RequestsByOperation (cat : descriptor.Catalog) (m : descriptor.Method) (plan : request.Plan) (p q : Pending) : Prop :=
   ∃ diag, OperationDenial p.domain m plan.operation.val diag ∧
-    RequestsNamed cat m (Upserts p none) none (Openly plan.hidden plan.target) plan.operation.val diag p q
+    RequestsNamed cat m (Upserts p none) none plan.target plan.operation.val diag p q
 
 def RequestsByItem (cat : descriptor.Catalog) (m : descriptor.Method) (plan : request.Plan) (diag : server.Status) (i : Std.Usize)
     (it : request.Item) : Pending → Pending → Prop :=
-  RequestsNamed cat m (ItemUpserts plan i) (some i) (Openly it.hidden it.address) it.checks.val diag
+  RequestsNamed cat m (ItemUpserts plan i) (some i) it.address it.checks.val diag
 
 def RequestsParent (p : Pending) (cat : descriptor.Catalog) (plan : request.Plan) (diag : server.Status) (q : Pending) : Prop :=
   match plan.parent with
@@ -170,9 +171,9 @@ def RequestsParent (p : Pending) (cat : descriptor.Catalog) (plan : request.Plan
     | _, _ => q = p
 
 /-- The rows of one item, if they belong to the answer of the batch or to an answer of its own. -/
-def ItemRowTurn (cat : descriptor.Catalog) (m : descriptor.Method) (plan : request.Plan) (whole : Bool) (diag : server.Status)
+def ItemRowTurn (cat : descriptor.Catalog) (m : descriptor.Method) (plan : request.Plan) (whole concealed : Bool) (diag : server.Status)
     (i : Std.Usize) (it : request.Item) (p : Pending) (out : Sum Pending Pending) : Prop :=
-  ∃ q, Pick (whole = true ∨ Veiled it ∨ ∃ o, p.statuses.val[i.val]? = some o ∧ Faulty o)
+  ∃ q, Pick (whole = true ∨ concealed = true ∨ Veiled it ∨ ∃ o, p.statuses.val[i.val]? = some o ∧ Faulty o)
     (RequestsByItem cat m plan diag i it p) (· = p) q ∧ out = .inl q
 
 /-- The library ends the batch as a whole. -/
@@ -184,7 +185,7 @@ def RequestsResources (s : server.Server) (a : server.Authority) (m : descriptor
   Pick (Missed p) (· = p) fun q =>
     ∃ whole : Bool, (whole = true ↔ EndsWhole plan p) ∧
     ∃ r, Pick (p.partial = true ∨ whole = true) (RequestsByOperation s.store.catalog m plan p) (· = p) r ∧
-    ∃ t, Pass (ItemRowTurn s.store.catalog m plan whole diag) (fun x y => y = x) 0 plan.items.val r t ∧
+    ∃ t, Pass (ItemRowTurn s.store.catalog m plan whole (OperationFallback p).isSome diag) (fun x y => y = x) 0 plan.items.val r t ∧
       Pick (whole = true ∧ HoldsThroughout s a plan region) (RequestsParent t s.store.catalog plan diag) (· = t) q
 
 /-! ### What the rows leave alone -/
@@ -396,58 +397,48 @@ theorem request_named (cat : descriptor.Catalog) (m : descriptor.Method) (addres
         Result.ok (ControlFlow.cont (⟨rest⟩,r))
       else Result.ok (ControlFlow.cont (⟨rest⟩,q))
     suffices either : ∀ x : Bool, (x = true ↔ OnAddressed m c) → Gives (fun flow t => flow = ControlFlow.cont (⟨rest⟩,t))
-        (if core.option.Option.is_none c.hidden then do
+        (do
           let y ← server.flow.creates_target c
           if y then Result.ok (ControlFlow.cont (⟨rest⟩,q))
-          else if upserts then if x then Result.ok (ControlFlow.cont (⟨rest⟩,q)) else ask x else ask x
-        else Result.ok (ControlFlow.cont (⟨rest⟩,q))) _ by
+          else if upserts then if x then Result.ok (ControlFlow.cont (⟨rest⟩,q)) else ask x else ask x) _ by
       cases b with
       | true => exact either t (by simp [OnAddressed,← addressed,← resource])
       | false => exact either false (by simp [OnAddressed,← addressed])
     intro x on
     dsimp only [ask]
     clear ask
-    cases seen : c.hidden with
-    | some _ =>
-      simp only [core.option.Option.is_none,Option.isNone_some,Bool.false_eq_true,ite_false]
-      exact stay.same fun q => by simp [Pick]
-    | none =>
-      obtain ⟨y,creating,creates⟩ := creates_target c
-      obtain ⟨z,represents,represented⟩ := is_represented cat n
-      simp only [core.option.Option.is_none,Option.isNone_none,ite_true,creating,represents,bind_ok]
-      have ask : Gives (fun flow t => flow = ControlFlow.cont (⟨rest⟩,t)) (do
-          let d ← server.check_denial q.domain c
+    obtain ⟨y,creating,creates⟩ := creates_target c
+    obtain ⟨z,represents,represented⟩ := is_represented cat n
+    simp only [creating,represents,bind_ok]
+    have ask : Gives (fun flow t => flow = ControlFlow.cont (⟨rest⟩,t)) (do
+        let d ← server.check_denial q.domain c
+        let r ← Pending.request_presence q n d item x
+        Result.ok (ControlFlow.cont (⟨rest⟩,r) : ControlFlow (core.slice.iter.Iter request.Check × Pending) Pending))
+        (fun r => ∃ d, Denial.ForCheck q.domain c d ∧ ∃ addressed : Bool, (addressed = true ↔ OnAddressed m c) ∧
+          RequestsPresence q n d item addressed r) := by
+      refine bind_fact ((good c List.mem_cons_self).denial q.domain) (fun d _ => ?_)
+      have read : Gives (fun flow t => flow = ControlFlow.cont (⟨rest⟩,t)) (do
           let r ← Pending.request_presence q n d item x
           Result.ok (ControlFlow.cont (⟨rest⟩,r) : ControlFlow (core.slice.iter.Iter request.Check × Pending) Pending))
-          (fun r => ∃ d, Denial.ForCheck q.domain c d ∧ ∃ addressed : Bool, (addressed = true ↔ OnAddressed m c) ∧
-            RequestsPresence q n d item addressed r) := by
-        refine bind_fact ((good c List.mem_cons_self).denial q.domain) (fun d _ => ?_)
-        have read : Gives (fun flow t => flow = ControlFlow.cont (⟨rest⟩,t)) (do
-            let r ← Pending.request_presence q n d item x
-            Result.ok (ControlFlow.cont (⟨rest⟩,r) : ControlFlow (core.slice.iter.Iter request.Check × Pending) Pending))
-            (fun t => ∃ r, RequestsPresence q n d item x r ∧ t = r) :=
-          bind_fact (request_presence n d item x held (by omega) ready) (fun r _ => ret rfl)
-        refine read.same fun r => ?_
-        simp only [exists_eq_right']
-        refine ⟨fun ⟨y,is,h⟩ => ?_,fun h => ⟨x,on,h⟩⟩
-        rwa [show x = y from Bool.eq_iff_iff.mpr (on.trans is.symm)]
-      have picks : (True ∧ ¬ CreatesTarget c ∧ ¬ (U ∧ OnAddressed m c) ∧ Represented cat n) =
-          ((!y && !(upserts && x) && z) = true) := by
-        simp only [true_and,← creates,← means,← on,← represented,eq_iff_iff]
-        cases y <;> cases upserts <;> cases x <;> cases z <;> decide
-      rw [picks]
-      cases y <;> cases upserts <;> cases x <;> cases z <;>
-        simp only [Bool.not_true,Bool.not_false,Bool.and_false,Bool.and_true,Bool.false_eq_true,ite_true,ite_false] <;>
-        first
-          | (rw [pick_true (by decide)]; exact ask)
-          | (rw [pick_false (by decide)]; exact stay)
+          (fun t => ∃ r, RequestsPresence q n d item x r ∧ t = r) :=
+        bind_fact (request_presence n d item x held (by omega) ready) (fun r _ => ret rfl)
+      refine read.same fun r => ?_
+      simp only [exists_eq_right']
+      refine ⟨fun ⟨y,is,h⟩ => ?_,fun h => ⟨x,on,h⟩⟩
+      rwa [show x = y from Bool.eq_iff_iff.mpr (on.trans is.symm)]
+    have picks : (¬ CreatesTarget c ∧ ¬ (U ∧ OnAddressed m c) ∧ Represented cat n) =
+        ((!y && !(upserts && x) && z) = true) := by
+      simp only [← creates,← means,← on,← represented,eq_iff_iff]
+      cases y <;> cases upserts <;> cases x <;> cases z <;> decide
+    rw [picks]
+    cases y <;> cases upserts <;> cases x <;> cases z <;>
+      simp only [Bool.not_true,Bool.not_false,Bool.and_false,Bool.and_true,Bool.false_eq_true,ite_true,ite_false] <;>
+      first
+        | (rw [pick_true (by decide)]; exact ask)
+        | (rw [pick_false (by decide)]; exact stay)
   · intro t step
     have next := step.keeps held slot
     exact ⟨⟨k+1,by omega,next.1⟩,next.opened ready,fun c mem => good c (List.mem_cons_of_mem _ mem)⟩
-
-private theorem openly {γ : Type} (hidden : Bool) (address : Option request.Address) (next : Option request.Address → Result γ) :
-    (if hidden = true then Result.ok none >>= next else Result.ok address >>= next) = next (Openly hidden address) := by
-  cases hidden <;> rfl
 
 theorem request_by_operation (cat : descriptor.Catalog) (m : descriptor.Method) (plan : request.Plan) (size : KeyFits m)
     (inputs : ∀ c ∈ plan.operation.val, CheckInput c) (queue : Queue a slots cost p.tasks) (opened : Opened p)
@@ -455,8 +446,6 @@ theorem request_by_operation (cat : descriptor.Catalog) (m : descriptor.Method) 
     Gives Eq (Pending.request_named_by_operation p cat m plan) (RequestsByOperation cat m plan p) := by
   unfold Pending.request_named_by_operation RequestsByOperation
   refine bind_fact (operation_denial p.domain m plan.operation inputs size) (fun diag _ => ?_)
-  open_join next
-  refine via (openly _ _ next) ?_
   obtain ⟨_,run,means⟩ := upserts p none
   exact known run (request_named cat m _ plan.operation means diag none queue nofun opened inputs room)
 
@@ -477,8 +466,6 @@ theorem request_by_item (cat : descriptor.Catalog) (m : descriptor.Method) (plan
     Gives Eq (Pending.request_named_by_item p cat m plan i diag) (RequestsByItem cat m plan diag i it p) := by
   unfold Pending.request_named_by_item RequestsByItem
   refine known (index_known at_) ?_
-  open_join next
-  refine via (openly _ _ next) ?_
   obtain ⟨_,run,means⟩ := item_upserts plan i
   exact known run (request_named cat m _ it.checks means diag (some i) queue (by simpa [InSlot] using slot) opened inputs room)
 
@@ -505,21 +492,21 @@ def rowPack (plan : request.Plan) (x : Pending) :=
   (x,plan.operation,plan.items,plan.chosen_id,plan.writes,plan.batch_mask,plan.blank,plan.target,plan.hidden,plan.parent,
     plan.partial,plan.allow_missing,plan.validate_only,plan.invalid)
 
-abbrev rowBody (m : descriptor.Method) (plan : request.Plan) (diag : server.Status) (cat : descriptor.Catalog) (whole : Bool) (x : RowCursor) :=
-  Pending.request_resources_loop.body m plan diag cat whole x.1 x.2
+abbrev rowBody (m : descriptor.Method) (plan : request.Plan) (diag : server.Status) (cat : descriptor.Catalog) (whole concealed : Bool) (x : RowCursor) :=
+  Pending.request_resources_loop.body m plan diag cat whole concealed x.1 x.2
 
-theorem request_items (a : server.Authority) (cat : descriptor.Catalog) (m : descriptor.Method) (plan : request.Plan) (whole : Bool)
+theorem request_items (a : server.Authority) (cat : descriptor.Catalog) (m : descriptor.Method) (plan : request.Plan) (whole concealed : Bool)
     (diag : server.Status) {p cost} (start : Slotted a plan.items.val.length cost p)
     (inputs : ∀ it ∈ plan.items.val, ∀ c ∈ it.checks.val, CheckInput c)
     (room : cost + (CheckCount plan.items.val + plan.items.val.length) < UScalarTy.Usize.size) :
-    Gives (fun result value => result = rowPack plan value) (Pending.request_resources_loop p m plan diag cat whole ⟨0,by decide⟩)
-        (Pass (ItemRowTurn cat m plan whole diag) (fun x y => y = x) 0 plan.items.val p) ∧
-      ∀ q, Pass (ItemRowTurn cat m plan whole diag) (fun x y => y = x) 0 plan.items.val p q →
+    Gives (fun result value => result = rowPack plan value) (Pending.request_resources_loop p m plan diag cat whole concealed ⟨0,by decide⟩)
+        (Pass (ItemRowTurn cat m plan whole concealed diag) (fun x y => y = x) 0 plan.items.val p) ∧
+      ∀ q, Pass (ItemRowTurn cat m plan whole concealed diag) (fun x y => y = x) 0 plan.items.val p q →
         Slotted a plan.items.val.length (cost + (CheckCount plan.items.val + plan.items.val.length)) q := by
   let n := plan.items.val.length
   let total := cost + (CheckCount plan.items.val + n)
   let inv := fun (_ : Nat) (rest : List request.Item) (x : Pending) => ∃ k, k + (CheckCount rest + rest.length) ≤ total ∧ Slotted a n k x
-  have law : PassLaw plan.items Prod.mk (rowPack plan) (rowBody m plan diag cat whole) (ItemRowTurn cat m plan whole diag)
+  have law : PassLaw plan.items Prod.mk (rowPack plan) (rowBody m plan diag cat whole concealed) (ItemRowTurn cat m plan whole concealed diag)
       (fun x y => y = x) inv (Slotted a n total) := by
     constructor
     · rintro x i last ⟨k,le,prior⟩
@@ -540,14 +527,17 @@ theorem request_items (a : server.Authority) (cat : descriptor.Catalog) (m : des
     · have asked := request_by_item cat m plan diag atX (inputs it (List.mem_of_getElem? atX)) prior.queue lt prior.opened (by omega)
       obtain ⟨v,veil,veiled⟩ := is_veiled it
       obtain ⟨w,wrong,faulty⟩ := is_invalid x.statuses.val[i.val]
-      have chosen : Gives Eq (if whole then Pending.request_named_by_item x cat m plan i diag else do
+      have chosen : Gives Eq (if whole then Pending.request_named_by_item x cat m plan i diag else
+            if concealed then Pending.request_named_by_item x cat m plan i diag else do
             let i1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice request.Item) plan.items i
             let b ← server.flow.is_veiled i1
             if b then Pending.request_named_by_item x cat m plan i diag else do
               let o ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Option server.Status)) x.statuses i
               let b1 ← server.flow.is_invalid o
               if b1 then Pending.request_named_by_item x cat m plan i diag else Result.ok x)
-          (Pick (whole = true ∨ Veiled it ∨ ∃ o, x.statuses.val[i.val]? = some o ∧ Faulty o) (RequestsByItem cat m plan diag i it x) (· = x)) := by
+          (Pick (whole = true ∨ concealed = true ∨ Veiled it ∨ ∃ o, x.statuses.val[i.val]? = some o ∧ Faulty o) (RequestsByItem cat m plan diag i it x) (· = x)) := by
+        rw [pick_or]
+        refine pick (fun _ => asked) (fun _ => ?_)
         rw [pick_or]
         refine pick (fun _ => asked) (fun _ => ?_)
         rw [pick_or]
@@ -559,7 +549,7 @@ theorem request_items (a : server.Authority) (cat : descriptor.Catalog) (m : des
         let index1 ← i + (⟨1,by decide⟩ : Std.Usize)
         Result.ok (ControlFlow.cont (q,index1))) chosen (fun q _ => known (advance_known i j inc) (ret .more)))
       simp only [index_known atX,index_known here,veil,wrong,bind_ok]
-      cases whole <;> cases v <;> cases w <;> rfl
+      cases whole <;> cases concealed <;> cases v <;> cases w <;> rfl
     · rintro t ⟨q,row,same⟩
       cases same
       refine ⟨k + (it.checks.val.length+1),by omega,?_⟩
@@ -585,8 +575,8 @@ theorem request_resources (s : server.Server) (a : server.Authority) (m : descri
     rcases h with ⟨_,h⟩ | ⟨_,rfl⟩
     · exact start.held (h.keeps start.queue).held
     · exact start.more (Nat.le_add_right ..)
-  have pass (whole : Bool) {r} (h : Slotted a plan.items.val.length (cost + (plan.operation.val.length+1)) r) :=
-    request_items a s.store.catalog m plan whole diag h items (by omega)
+  have pass (whole concealed : Bool) {r} (h : Slotted a plan.items.val.length (cost + (plan.operation.val.length+1)) r) :=
+    request_items a s.store.catalog m plan whole concealed diag h items (by omega)
   constructor
   · unfold Pending.request_resources RequestsResources
     obtain ⟨_,missing,missed⟩ := lacks_resource p
@@ -615,32 +605,50 @@ theorem request_resources (s : server.Server) (a : server.Authority) (m : descri
         cases b <;> rfl
     dsimp -zeta only [next]
     clear next
+    refine known (operation_fallback p) ?_
+    have fbSome : core.option.Option.is_some (OperationFallback p) = (OperationFallback p).isSome := by
+      cases OperationFallback p <;> rfl
+    have rest (r : Pending) (asked : Pick (p.partial = true ∨ whole = true) (RequestsByOperation s.store.catalog m plan p) (· = p) r) :
+        Gives Eq (do
+          let (self2, v, v1, s0, v2, o1, o2, o3, b1, o4, b2, b3, b4, b5) ←
+            Pending.request_resources_loop r m plan diag s.store.catalog whole (core.option.Option.is_some (OperationFallback p)) (⟨0,by decide⟩ : Std.Usize)
+          if whole then
+            let b6 ← server.flow.holds_throughout s a ⟨v,v1,s0,v2,o1,o2,o3,b1,o4,b2,b3,b4,b5⟩ region
+            if b6 then Pending.request_parent self2 s ⟨v,v1,s0,v2,o1,o2,o3,b1,o4,b2,b3,b4,b5⟩ diag else Result.ok self2
+          else Result.ok self2)
+          (fun q => ∃ t, Pass (ItemRowTurn s.store.catalog m plan whole (OperationFallback p).isSome diag) (fun x y => y = x) 0 plan.items.val r t ∧
+            Pick (whole = true ∧ HoldsThroughout s a plan region) (RequestsParent t s.store.catalog plan diag) (· = t) q) := by
+      rw [fbSome]
+      obtain ⟨⟨_,t,run,rfl,only⟩,safe⟩ := pass whole (OperationFallback p).isSome (after asked)
+      have staged := safe t ((only _).mpr rfl)
+      have loop : Pending.request_resources_loop r m plan diag s.store.catalog whole (OperationFallback p).isSome (⟨0,by decide⟩ : Std.Usize) = .ok (rowPack plan t) := run
+      simp only [only,exists_eq_left]
+      refine known loop ?_
+      dsimp only [rowPack]
+      obtain ⟨_,holds,held⟩ := holds_throughout s a plan region
+      cases whole with
+      | false => exact (ret rfl).same fun q => by simp [Pick]
+      | true =>
+        simp only [ite_true,true_and]
+        exact known holds (pick_iff held (fun _ => request_parent s plan diag staged.queue (by omega) staged.opened) (fun _ => ret rfl))
     have asks : Gives Eq (if p.partial then Pending.request_named_by_operation p s.store.catalog m plan
         else if whole then Pending.request_named_by_operation p s.store.catalog m plan else Result.ok p)
         (Pick (p.partial = true ∨ whole = true) (RequestsByOperation s.store.catalog m plan p) (· = p)) := by
       rw [pick_or]
       exact pick (fun _ => operation) (fun _ => pick (fun _ => operation) (fun _ => ret rfl))
-    open_join next
-    refine via (y := _ >>= next) ?joined (bind_fact asks (fun r asked => ?_))
+    refine via (y := (if p.partial then Pending.request_named_by_operation p s.store.catalog m plan
+        else if whole then Pending.request_named_by_operation p s.store.catalog m plan else Result.ok p) >>= fun r => do
+          let (self2, v, v1, s0, v2, o1, o2, o3, b1, o4, b2, b3, b4, b5) ←
+            Pending.request_resources_loop r m plan diag s.store.catalog whole (core.option.Option.is_some (OperationFallback p)) (⟨0,by decide⟩ : Std.Usize)
+          if whole then
+            let b6 ← server.flow.holds_throughout s a ⟨v,v1,s0,v2,o1,o2,o3,b1,o4,b2,b3,b4,b5⟩ region
+            if b6 then Pending.request_parent self2 s ⟨v,v1,s0,v2,o1,o2,o3,b1,o4,b2,b3,b4,b5⟩ diag else Result.ok self2
+          else Result.ok self2) ?joined (bind_fact asks rest)
     case joined => cases p.partial <;> cases whole <;> rfl
-    dsimp -zeta only [next]
-    clear next
-    obtain ⟨⟨_,t,run,rfl,only⟩,safe⟩ := pass whole (after asked)
-    have staged := safe t ((only _).mpr rfl)
-    have loop : Pending.request_resources_loop r m plan diag s.store.catalog whole (⟨0,by decide⟩ : Std.Usize) = .ok (rowPack plan t) := run
-    simp only [only,exists_eq_left]
-    refine known loop ?_
-    dsimp only [rowPack]
-    obtain ⟨_,holds,held⟩ := holds_throughout s a plan region
-    cases whole with
-    | false => exact (ret rfl).same fun q => by simp [Pick]
-    | true =>
-      simp only [ite_true,true_and]
-      exact known holds (pick_iff held (fun _ => request_parent s plan diag staged.queue (by omega) staged.opened) (fun _ => ret rfl))
   · intro q h
     rcases h with ⟨_,rfl⟩ | ⟨_,whole,_,r,asked,t,items,last⟩
     · exact start.more (Nat.le_add_right ..)
-    have staged := (pass whole (after asked)).2 t items
+    have staged := (pass whole (OperationFallback p).isSome (after asked)).2 t items
     rcases last with ⟨_,h⟩ | ⟨_,rfl⟩
     · exact (staged.held (h.keeps staged.queue).held).more (by omega)
     · exact staged.more (by omega)

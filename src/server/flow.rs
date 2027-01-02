@@ -268,6 +268,9 @@ pub struct Pending {
     // Absence may be disclosed only after every independent check passes.
     missing: bool,
     partial: bool,
+    unbound: bool,
+    op_hides_missing: bool,
+    hides_missing: bool,
     all_failed: String,
     invalid: bool,
     allow_missing: bool,
@@ -864,13 +867,35 @@ impl Pending {
         self.publish(index);
     }
 
+    /// What an operation's own hidden alias would have answered if it had led
+    /// nowhere, for a partial batch whose items may not contradict it (§4.3).
+    fn operation_fallback(&self) -> Option<Status> {
+        if !self.partial {
+            return None;
+        }
+        if self.verdict.is_concealed() {
+            return match self.verdict.cause() {
+                Some(denial) => Some(denial.clone()),
+                None => None,
+            };
+        }
+        if self.op_hides_missing {
+            return Some(Status::not_found(&self.domain));
+        }
+        None
+    }
+
     /// An atomic batch never names an item.
     fn publish(&mut self, index: usize) {
         if !self.partial {
             return;
         }
         if let Some(denial) = self.verdicts[index].refusal() {
-            self.statuses[index] = Some(denial.clone());
+            let status = match self.operation_fallback() {
+                Some(fallback) => fallback,
+                None => denial.clone(),
+            };
+            self.statuses[index] = Some(status);
         }
     }
 
@@ -902,7 +927,9 @@ impl Pending {
     fn lack(&mut self, item: Option<usize>, addressed: bool) {
         self.mark_absent(item);
         if let Some(index) = item {
-            if addressed && self.verdicts[index].spares() {
+            if let Some(fallback) = self.operation_fallback() {
+                self.statuses[index] = Some(fallback);
+            } else if addressed && self.verdicts[index].spares() {
                 self.effects[index] = Effect::NoChange;
             } else {
                 record_item(&mut self.statuses, index, Status::not_found(&self.domain));
@@ -1426,6 +1453,9 @@ impl Pending {
             refuse_after: None,
             missing: false,
             partial: false,
+            unbound: false,
+            op_hides_missing: false,
+            hides_missing: false,
             all_failed: String::new(),
             invalid: false,
             allow_missing: false,
@@ -1508,10 +1538,9 @@ impl Pending {
                 self.missing || !self.spares() || misses_another(method, &plan.operation);
         }
         let batch = super::is_batch(method, plan);
-        // A batch says what is wrong with it after its items are screened.
-        let wrong = self.invalid && !batch;
-        if !self.missing && (absent || wrong || hides(&plan.operation)) {
-            self.request_named_by_operation(&server.store.catalog, method, plan);
+        if hides(&plan.operation) {
+            self.op_hides_missing = true;
+            self.hides_missing = true;
         }
         if batch {
             if self.batch.is_some() {
@@ -1521,6 +1550,9 @@ impl Pending {
             }
             self.schedule_batch(server, auth, method, plan);
             return Ok(());
+        }
+        if !self.missing && (absent || self.invalid || plan.hidden || hides(&plan.operation)) {
+            self.request_named_by_operation(&server.store.catalog, method, plan);
         }
         if absent {
             self.effects.push(Effect::NoChange);
@@ -1896,9 +1928,16 @@ impl Pending {
 
     fn request_named_by_operation(&mut self, catalog: &Catalog, method: &Method, plan: &Plan) {
         let denial = primary_denial(&self.domain, method, &plan.operation);
-        let address = if plan.hidden { &None } else { &plan.target };
         let (checks, upserts) = (&plan.operation, self.upsert(None));
-        self.request_named(catalog, method, address, checks, upserts, &denial, None);
+        self.request_named(
+            catalog,
+            method,
+            &plan.target,
+            checks,
+            upserts,
+            &denial,
+            None,
+        );
     }
 
     fn request_named_by_item(
@@ -1910,12 +1949,11 @@ impl Pending {
         denial: &Status,
     ) {
         let item = &plan.items[index];
-        let address = if item.hidden { &None } else { &item.address };
         let (checks, upserts) = (&item.checks, item_upserts(plan, index));
         self.request_named(
             catalog,
             method,
-            address,
+            &item.address,
             checks,
             upserts,
             denial,
@@ -1925,7 +1963,7 @@ impl Pending {
 
     /// Ask for every row that has to be there for a request or one of its items.
     /// Its permissions can be on other names than the one that it acts on. What
-    /// it creates need not exist, and what is hidden may not be reported.
+    /// it creates need not exist.
     fn request_named(
         &mut self,
         catalog: &Catalog,
@@ -1945,7 +1983,6 @@ impl Pending {
         for check in checks {
             let addressed = addressed_field(method, check) && check.target.is_resource();
             if let Address::Concrete(name) = &check.address
-                && check.hidden.is_none()
                 && !creates_target(check)
                 && !(upserts && addressed)
                 && is_represented(catalog, name)
@@ -2153,6 +2190,7 @@ impl Pending {
                 && super::may_report_unbindable(&region, blank, &auth.rules, server.boundaries())
             {
                 self.invalid = true;
+                self.unbound = true;
                 self.request_named_by_operation(server.store.catalog(), method, plan);
                 if !self.partial {
                     self.request_parent(server, plan, &denial);
@@ -2162,15 +2200,24 @@ impl Pending {
             self.refuse_after = Some(outer);
             return;
         }
+        let op_fallback = self.operation_fallback();
         let mut index = 0;
         while index < plan.items.len() {
             let item = &plan.items[index];
+            let unbound = super::item_unbound(item);
+            if item_hides_missing(method, item) {
+                self.hides_missing = true;
+            }
             let status =
                 super::item_status(server, method, &region, item, auth, &self.domain, &key);
             if !self.partial && is_denial(&status) {
                 self.refuse_after = Some(outer);
                 return;
             }
+            if unbound {
+                self.unbound = true;
+            }
+            let status = item_fallback(&op_fallback, status, item, unbound);
             self.statuses.push(status);
             self.verdicts.push(Verdict::open(item.allow_missing));
             self.effects.push(item_effect(method, item));
@@ -2179,6 +2226,9 @@ impl Pending {
         if !self.schedule_items(server, auth, method, plan) {
             self.refuse_after = Some(outer);
             return;
+        }
+        if self.partial {
+            self.mask_unbound_items(method, plan);
         }
         self.request_resources(server, auth, method, plan, &region, &denial);
         if method.address.is_none() || method.is_standard(Standard::BatchCreate) {
@@ -2227,12 +2277,17 @@ impl Pending {
         }
         let catalog = server.store.catalog();
         let whole = !self.partial && (self.is_wrong() || veils_any(plan));
+        let concealed_op = self.operation_fallback().is_some();
         if self.partial || whole {
             self.request_named_by_operation(catalog, method, plan);
         }
         let mut index = 0;
         while index < plan.items.len() {
-            if whole || is_veiled(&plan.items[index]) || is_invalid(&self.statuses[index]) {
+            if whole
+                || concealed_op
+                || is_veiled(&plan.items[index])
+                || is_invalid(&self.statuses[index])
+            {
                 self.request_named_by_item(catalog, method, plan, index, denial);
             }
             index += 1;
@@ -2278,11 +2333,49 @@ impl Pending {
                 if !self.partial {
                     return false;
                 }
-                self.statuses[index] = Some(error);
+                let status = match self.operation_fallback() {
+                    Some(fallback) => fallback,
+                    None => error,
+                };
+                self.statuses[index] = Some(status);
             }
             index += 1;
         }
         true
+    }
+
+    /// An unbindable item of a partial batch can never pass, so a hidden name
+    /// on that same item ends it as an unknown name would.
+    fn mask_unbound_items(&mut self, method: &Method, plan: &Plan) {
+        let fallback = self.operation_fallback();
+        let mut index = 0;
+        while index < plan.items.len() {
+            self.mask_unbound_item(method, &plan.items[index], index, &fallback);
+            index += 1;
+        }
+    }
+
+    fn mask_unbound_item(
+        &mut self,
+        method: &Method,
+        item: &crate::request::Item,
+        index: usize,
+        fallback: &Option<Status>,
+    ) {
+        if !is_invalid(&self.statuses[index]) || !super::item_unbound(item) {
+            return;
+        }
+        if self.verdicts[index].is_concealed() {
+            if let Some(denial) = self.verdicts[index].cause() {
+                let status = choose_fallback(fallback, denial.clone());
+                self.statuses[index] = Some(status);
+            }
+            return;
+        }
+        if item_hides_missing(method, item) {
+            let status = choose_fallback(fallback, Status::not_found(&self.domain));
+            self.statuses[index] = Some(status);
+        }
     }
 
     fn batch_destinations(&mut self, catalog: &Catalog, method: &Method, plan: &Plan) {
@@ -2464,10 +2557,11 @@ impl Pending {
         self.batch_denial.as_ref()
     }
 
-    /// Whether one request of an atomic batch lacks its row while another uses
-    /// a concealed name. The batch has one answer for them all.
+    /// Whether one request of an atomic batch lacks its row or is unbindable
+    /// while another uses a concealed name. The batch has one answer for them
+    /// all.
     fn conceals_absence(&self) -> bool {
-        if self.partial || !self.lacks_resource() {
+        if self.partial || !(self.lacks_resource() || self.unbound) {
             return false;
         }
         for verdict in self.verdicts.iter() {
@@ -2482,7 +2576,7 @@ impl Pending {
     /// request. An atomic batch has one answer, so the order of its items must
     /// not decide which of the two it is.
     fn validate(&self) -> Result<(), Status> {
-        if self.lacks_resource() {
+        if self.lacks_resource() || (!self.partial && self.unbound && self.hides_missing) {
             return Err(Status::not_found(&self.domain));
         }
         if self.partial {
@@ -2496,6 +2590,11 @@ impl Pending {
 
     fn validate_items(&self) -> Result<(), Status> {
         if every_item_failed(&self.statuses) {
+            if self.cursor < self.tasks.len() {
+                if let Some(fallback) = self.operation_fallback() {
+                    return Err(fallback);
+                }
+            }
             return Err(Status::all_failed(
                 &self.domain,
                 &self.all_failed,
@@ -2561,7 +2660,9 @@ fn hides(checks: &[Check]) -> bool {
 /// Whether an item names what the caller may not see, or what does not exist
 /// and need not. Its answer may not show which.
 fn is_veiled(item: &crate::request::Item) -> bool {
-    hides(&item.checks) || (item.allow_missing && names_nothing(&item.address, &item.checks))
+    item.hidden
+        || hides(&item.checks)
+        || (item.allow_missing && names_nothing(&item.address, &item.checks))
 }
 
 fn veils_any(plan: &Plan) -> bool {
@@ -2570,7 +2671,39 @@ fn veils_any(plan: &Plan) -> bool {
             return true;
         }
     }
-    hides(&plan.operation)
+    plan.hidden || hides(&plan.operation)
+}
+
+fn choose_fallback(fallback: &Option<Status>, status: Status) -> Status {
+    match fallback {
+        Some(op) => op.clone(),
+        None => status,
+    }
+}
+
+fn item_fallback(
+    op_fallback: &Option<Status>,
+    status: Option<Status>,
+    item: &crate::request::Item,
+    unbound: bool,
+) -> Option<Status> {
+    let Some(fallback) = op_fallback else {
+        return status;
+    };
+    let missing = matches!(&status, Some(s) if s.code() == Code::NotFound);
+    if is_denial(&status) || missing || unbound || names_nothing(&item.address, &item.checks) {
+        return Some(fallback.clone());
+    }
+    status
+}
+
+fn item_hides_missing(method: &Method, item: &crate::request::Item) -> bool {
+    for check in item.checks.iter() {
+        if check.hidden.is_some() && !(item.allow_missing && addressed_field(method, check)) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether the caller holds every key that the items need throughout the region

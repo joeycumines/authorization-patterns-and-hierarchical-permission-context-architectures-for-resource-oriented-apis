@@ -384,18 +384,32 @@ impl End {
         self.statuses().iter().map(told).collect()
     }
 
-    /// Whether this shows that a name led somewhere, given the end of the same
-    /// call where it did not.
-    fn shows(&self, blank: &Self) -> bool {
+    /// Whether this shows that an alias led somewhere, given the end of the
+    /// same call where it did not.
+    fn shows_alias(&self, blank: &Self) -> bool {
         match (self, blank) {
-            // The operation of a partial batch passed.
-            (Self::Items(_), Self::Whole(blank)) => blank.is_none(),
+            // The operation of a partial batch passed; every failing item must
+            // still end as the unknown-alias refusal of the operation did.
+            (Self::Items(items), Self::Whole(blank)) => {
+                items.iter().any(|seen| differs(seen, blank))
+            }
             (Self::Whole(seen), Self::Items(_)) => seen.is_some(),
             _ => {
                 let pairs = self.statuses().iter().zip(blank.statuses());
                 self.statuses().len() != blank.statuses().len()
                     || pairs.into_iter().any(|(seen, blank)| differs(seen, blank))
             }
+        }
+    }
+
+    /// Whether this shows that a row without row-dependent grants exists. For
+    /// a partial batch whose operation holds unconditional permission on an
+    /// open resource, the operation itself passes when that row exists and
+    /// answers NOT_FOUND when it is absent.
+    fn shows_row(&self, blank: &Self) -> bool {
+        match (self, blank) {
+            (Self::Items(_), Self::Whole(Some(b))) if b.code() == Code::NotFound => false,
+            _ => self.shows_alias(blank),
         }
     }
 }
@@ -533,7 +547,7 @@ fn compare(servers: std::ops::Range<u64>) -> [usize; 2] {
             let aliases = lookups(&mut draw);
             let seen = end(&server, &call, &aliases, &rows);
             assert!(
-                !seen.shows(&blank),
+                !seen.shows_alias(&blank),
                 "server {number}, {rpc}, {:?}, {rows:?}: {:#?}, not {:#?}",
                 String::from_utf8_lossy(&body),
                 seen.told(),
@@ -610,7 +624,7 @@ fn no_refusal_shows_that_a_hidden_row_is_there() {
             let seen = end(&server, &call, &nothing(), &there);
             let blank = end(&server, &call, &nothing(), &gone);
             assert!(
-                !seen.shows(&blank),
+                !seen.shows_row(&blank),
                 "server {number}, {rpc}, {:?}, {there:?}: {:#?}, not {:#?}",
                 String::from_utf8_lossy(&body),
                 seen.told(),
@@ -624,4 +638,260 @@ fn no_refusal_shows_that_a_hidden_row_is_there() {
         }
     }
     assert!(denied > 1000 && items > 100, "{denied} {items}");
+}
+
+/// §4.3: an unconditionally permitted hidden target whose row is absent in
+/// storage must be checked and end as an unknown alias does, not release
+/// Ready on a missing row.
+#[test]
+fn hidden_allowed_absent_row_is_checked_in_single_and_batch() {
+    let on = |class, key, field| requirement(class, key, Some(field), None, &[]);
+    let single_req = requirements(&[on(3, "use", "name"), on(1, "copy", "other")]);
+    let batch_req = requirements(&[on(3, "use", "runs[].name")]);
+    let mut msgs = messages("ActOnWidgets");
+    msgs.extend(messages("RunWidgets"));
+    msgs.push(message_def("Done", &[], &[]));
+    let methods = [
+        rpc_def(
+            "ActOnWidgets",
+            ".etag.v1.ActOnWidgetsRequest",
+            ".etag.v1.Done",
+            &[rec(4, &method_options(single_req))],
+            &[],
+        ),
+        rpc_def(
+            "RunWidgets",
+            ".etag.v1.RunWidgetsRequest",
+            ".google.longrunning.Operation",
+            &[rec(4, &method_options(batch_req))],
+            &[],
+        ),
+        list_of("teams"),
+        list_of("widgets"),
+    ];
+    let bytes = team_service_with(&operation_options(), &msgs, &methods);
+    let catalog = Catalog::interpret(&bytes, "etag.v1.WidgetService").unwrap();
+    let mut policy = Policy::new();
+    policy.assign_subject(
+        "alice",
+        permit(nm(FIRST), vec![Selector::operation(TYPE, "use")]),
+    );
+    policy.assign_subject(
+        "alice",
+        permit(nm(SECOND), vec![Selector::operation(TYPE, "copy")]),
+    );
+    policy.assign_subject(
+        "alice",
+        permit(nm(SECOND), vec![Selector::operation(TYPE, "use")]),
+    );
+    let mut handlers = suite_handlers();
+    handlers
+        .partial_batches
+        .push("etag.v1.WidgetService/RunWidgets".into());
+    handlers
+        .deployment
+        .push("google.longrunning.Operations/GetOperation".into());
+    let store = Store::new(
+        catalog,
+        policy,
+        Projection::Indexed {
+            maximum: Profile::ScopedClaims,
+            descendant_budget: None,
+        },
+    )
+    .unwrap();
+    let srv = Server::register(store, handlers, ErrorPolicy::FailClosed).unwrap();
+
+    // w1 is present, w2 is absent.
+    let rows: Rows = [Some(true), Some(true), Some(true), None, None];
+    let hidden = [found(NEWEST, SECOND)];
+    let miss = [unknown(NEWEST)];
+
+    // Single call: `other` is hidden -> w2 (absent, unconditionally permitted).
+    let single_call = call(
+        "etag.v1.WidgetService/ActOnWidgets",
+        concat(&[str_field(1, FIRST), str_field(2, NEWEST)]),
+    );
+    let blank = end(&srv, &single_call, &miss, &rows);
+    let seen = end(&srv, &single_call, &hidden, &rows);
+    match (&seen, &blank) {
+        (End::Whole(Some(s)), End::Whole(Some(b))) => assert!(
+            s.wire_eq(b),
+            "single call mismatch: {:?} vs {:?}",
+            seen.told(),
+            blank.told()
+        ),
+        _ => panic!(
+            "single call with absent hidden non-addressed row must match unknown: {:?} vs {:?}",
+            seen.told(),
+            blank.told()
+        ),
+    }
+
+    // Atomic batch: item 0 = w1 (present), item 1 = NEWEST -> w2 (absent, unconditionally permitted).
+    let batch_call = call(
+        "etag.v1.WidgetService/RunWidgets",
+        concat(&[rec(1, &str_field(1, FIRST)), rec(1, &str_field(1, NEWEST))]),
+    );
+    let blank = end(&srv, &batch_call, &miss, &rows);
+    let seen = end(&srv, &batch_call, &hidden, &rows);
+    match (&seen, &blank) {
+        (End::Whole(Some(s)), End::Whole(Some(b))) => assert!(
+            s.wire_eq(b),
+            "atomic batch mismatch: {:?} vs {:?}",
+            seen.told(),
+            blank.told()
+        ),
+        _ => panic!(
+            "atomic batch with absent hidden item must match unknown: {:?} vs {:?}",
+            seen.told(),
+            blank.told()
+        ),
+    }
+}
+
+/// §4.3: in a partial batch whose operation has a concealed hidden alias, a
+/// failing item must receive the operation's denial rather than its own denial
+/// or NOT_FOUND, so the caller cannot tell the operation alias resolved.
+#[test]
+fn partial_batch_concealed_operation_hides_item_failures() {
+    let on = |class, key, field| requirement(class, key, Some(field), None, &[]);
+    let batch_req = requirements(&[on(1, "enter", "third"), on(3, "use", "runs[].name")]);
+    let mut msgs = messages("RunWidgets");
+    msgs.push(message_def("Done", &[], &[]));
+    let methods = [
+        rpc_def(
+            "RunWidgets",
+            ".etag.v1.RunWidgetsRequest",
+            ".google.longrunning.Operation",
+            &[rec(4, &method_options(batch_req))],
+            &[],
+        ),
+        list_of("teams"),
+        list_of("widgets"),
+    ];
+    let bytes = team_service_with(&operation_options(), &msgs, &methods);
+    let catalog = Catalog::interpret(&bytes, "etag.v1.WidgetService").unwrap();
+    let mut policy = Policy::new();
+    // Alice can `enter` w2 (the hidden target of `third`), cannot `list` widgets,
+    // and cannot `use` w1.
+    policy.assign_subject(
+        "alice",
+        permit(nm(SECOND), vec![Selector::operation(TYPE, "enter")]),
+    );
+    let mut handlers = suite_handlers();
+    handlers
+        .partial_batches
+        .push("etag.v1.WidgetService/RunWidgets".into());
+    handlers
+        .deployment
+        .push("google.longrunning.Operations/GetOperation".into());
+    let store = Store::new(
+        catalog,
+        policy,
+        Projection::Indexed {
+            maximum: Profile::ScopedClaims,
+            descendant_budget: None,
+        },
+    )
+    .unwrap();
+    let srv = Server::register(store, handlers, ErrorPolicy::FailClosed).unwrap();
+    let rows: Rows = [Some(true), Some(true), Some(true), Some(true), Some(true)];
+    let req = call(
+        "etag.v1.WidgetService/RunWidgets",
+        concat(&[
+            rec(1, &str_field(1, FIRST)),
+            str_field(3, NEWEST),
+            num(4, 1), // return_partial_success = true
+        ]),
+    );
+    let blank = end(&srv, &req, &[unknown(NEWEST)], &rows);
+    let seen = end(&srv, &req, &[found(NEWEST, SECOND)], &rows);
+    let End::Whole(Some(expected)) = &blank else {
+        panic!(
+            "unknown operation alias must refuse whole batch: {:?}",
+            blank.told()
+        );
+    };
+    for status in seen.statuses() {
+        let Some(s) = status else {
+            panic!("failing item must not pass: {:?}", seen.told());
+        };
+        assert!(
+            s.wire_eq(expected),
+            "failing item under concealed operation leaked {:?} instead of {:?}",
+            seen.told(),
+            blank.told()
+        );
+    }
+}
+
+/// §4.3: an atomic batch with a concealed hidden item and an unbindable item
+/// must refuse with PERMISSION_DENIED rather than INVALID_ARGUMENT.
+#[test]
+fn atomic_batch_concealed_item_precedes_unbindable_item() {
+    let mut msgs = messages("BatchUpdateWidgets");
+    msgs.push(message_def("Done", &[], &[]));
+    let methods = [
+        rpc_def(
+            "BatchUpdateWidgets",
+            ".etag.v1.BatchUpdateWidgetsRequest",
+            ".google.longrunning.Operation",
+            &[rec(4, &method_options(standard(&[])))],
+            &[],
+        ),
+        list_of("teams"),
+        list_of("widgets"),
+    ];
+    let bytes = team_service_with(&operation_options(), &msgs, &methods);
+    let catalog = Catalog::interpret(&bytes, "etag.v1.WidgetService").unwrap();
+    let mut policy = Policy::new();
+    // Alice holds `widgets.update` universally below TEAM (so `may_report_unbindable`
+    // is TRUE for an empty item under parent TEAM), while she does NOT hold
+    // `widgets.list` anywhere (so `may_disclose_zero` is FALSE for `NEWEST -> w2`)!
+    policy.assign_subject(
+        "alice",
+        permit(nm(TEAM), vec![Selector::operation(TYPE, "update")]),
+    );
+    let mut handlers = suite_handlers();
+    handlers
+        .partial_batches
+        .push("etag.v1.WidgetService/BatchUpdateWidgets".into());
+    handlers
+        .deployment
+        .push("google.longrunning.Operations/GetOperation".into());
+    let store = Store::new(
+        catalog,
+        policy,
+        Projection::Indexed {
+            maximum: Profile::ScopedClaims,
+            descendant_budget: None,
+        },
+    )
+    .unwrap();
+    let srv = Server::register(store, handlers, ErrorPolicy::FailClosed).unwrap();
+    let rows: Rows = [Some(true), Some(true), Some(true), Some(true), Some(true)];
+    let req = call(
+        "etag.v1.WidgetService/BatchUpdateWidgets",
+        concat(&[
+            str_field(1, TEAM),
+            rec(2, &rec(1, &str_field(1, NEWEST))),
+            rec(2, &rec(1, &str_field(1, ""))),
+        ]),
+    );
+    let blank = end(&srv, &req, &[unknown(NEWEST)], &rows);
+    let seen = end(&srv, &req, &[found(NEWEST, SECOND)], &rows);
+    match (&seen, &blank) {
+        (End::Whole(Some(s)), End::Whole(Some(b))) => assert!(
+            s.wire_eq(b),
+            "atomic batch with concealed item and unbindable item leaked {:?} vs {:?}",
+            seen.told(),
+            blank.told()
+        ),
+        _ => panic!(
+            "atomic batch must refuse: {:?} vs {:?}",
+            seen.told(),
+            blank.told()
+        ),
+    }
 }
