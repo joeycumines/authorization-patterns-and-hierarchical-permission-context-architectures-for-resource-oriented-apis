@@ -170,3 +170,6 @@ public import AuthzProof.Chain
 public import AuthzProof.RunTally
 public import AuthzProof.DisclosureUnlisted
 public import AuthzProof.DisclosureUnshown
+public import AuthzProof.DeliveryFinish
+public import AuthzProof.NamedCallLaws
+public import AuthzProof.ServedReadLaws
