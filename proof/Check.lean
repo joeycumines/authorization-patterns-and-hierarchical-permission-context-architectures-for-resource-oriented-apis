@@ -571,6 +571,9 @@ import all AuthzProof.DisclosureUnshown
 import all AuthzProof.DeliveryFinish
 import all AuthzProof.NamedCallLaws
 import all AuthzProof.ServedReadLaws
+import all AuthzProof.DiagnoseLaws
+import all AuthzProof.ManifestLaws
+import all AuthzProof.PartialExamined
 
 /-!
 This command inspects declarations, never evaluates a Rust call. Check types

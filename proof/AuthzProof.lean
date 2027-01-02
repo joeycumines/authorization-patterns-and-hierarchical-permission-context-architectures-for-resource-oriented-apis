@@ -173,3 +173,6 @@ public import AuthzProof.DisclosureUnshown
 public import AuthzProof.DeliveryFinish
 public import AuthzProof.NamedCallLaws
 public import AuthzProof.ServedReadLaws
+public import AuthzProof.DiagnoseLaws
+public import AuthzProof.ManifestLaws
+public import AuthzProof.PartialExamined
