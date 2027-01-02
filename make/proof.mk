@@ -109,13 +109,49 @@ $(PROOF_GENERATED): $$(PROOF_EXTRACT_INPUTS) | toolchain.check
 .PHONY: extract
 extract: $(PROOF_GENERATED) ## Generate a fresh Lean translation from the pinned Rust.
 
-.PHONY: proof proof.build proof.audit
+.PHONY: proof proof.build proof.audit proof.paranoid
 proof: proof.build ## Build the full Lake proof project with warnings as errors.
 proof.build: $(PROOF_GENERATED)
 	cd "$(PROOF_DIR)" && $(PROOF_ENV) $(LEAN) $(PROOF_LAKE_FLAGS) build $(PROOF_TARGETS)
 
 proof.audit: $(PROOF_GENERATED) | proof.build ## Check transitive axiom/computation dependencies.
 	cd "$(PROOF_DIR)" && $(PROOF_ENV) $(LEAN) --no-cache env lean Check.lean
+
+# External multi-kernel replay via Lean's bundled leanexport + lake check --paranoid
+# (leanchecker-paranoid, lean4lean, nanoda_bin, con-leche, con-ron, and default kernel).
+# Each entry in PROOF_PARANOID_GROUPS has the form Module:Decl1,Decl2,...
+PROOF_PARANOID_GROUPS ?= \
+	AuthzProof.FreshnessComplete:AuthzProof.FreshnessLaws.source_current,AuthzProof.FreshnessLaws.source_current_at \
+	AuthzProof.CanonicalExact:AuthzProof.Canonical.etag_exact \
+	AuthzProof.JsonOverflow:AuthzProof.JsonOverflow.overflows_exact \
+	AuthzProof.GrantVisibility:AuthzProof.Grants.visible_prefixes \
+	AuthzProof.PrivateChange:AuthzProof.PrivateChange.private_unseen \
+	AuthzProof.PhasedBatch:AuthzProof.PhasedBatch.resolve_batch \
+	AuthzProof.DisclosureUnlisted:AuthzProof.DisclosureUnlisted.tells_lockstep_answers \
+	AuthzProof.DisclosureUnshown:AuthzProof.DisclosureUnshown.unshown_tally_concealed,AuthzProof.DisclosureUnshown.unshown_tally_disclosing
+
+proof.paranoid: $(PROOF_GENERATED) | proof.build ## Export flagship theorem groups and replay through all 6 bundled kernels.
+	@set -euo pipefail; \
+	cd "$(PROOF_DIR)"; \
+	prefix="$$(lean --print-prefix)"; \
+	export_file="$(PROOF_LAKE_DIR)/paranoid.ndjson"; \
+	err_file="$(PROOF_LAKE_DIR)/paranoid.err"; \
+	rm -f "$$export_file" "$$err_file"; \
+	trap 'rm -f "$$export_file" "$$err_file"' EXIT; \
+	ulimit -s 65520 2>/dev/null || true; \
+	sandbox_flag=""; \
+	if ! command -v bwrap >/dev/null 2>&1; then sandbox_flag="--inadvisably-no-sandbox"; fi; \
+	for spec in $(PROOF_PARANOID_GROUPS); do \
+		mod="$${spec%%:*}"; \
+		decls="$$(printf '%s' "$${spec#*:}" | tr ',' ' ')"; \
+		printf 'paranoid replay: %s (%s)\n' "$$mod" "$$decls"; \
+		$(PROOF_ENV) $(LEAN) --no-cache env "$$prefix/bin/leanexport" "$$mod" -- $$decls >"$$export_file" 2>"$$err_file"; \
+		if [ -s "$$err_file" ]; then cat "$$err_file" >&2; exit 1; fi; \
+		if [ "$$(wc -l < "$$export_file")" -lt 10 ]; then \
+			printf 'leanexport produced empty export for %s\n' "$$mod" >&2; exit 1; \
+		fi; \
+		$(PROOF_ENV) RUST_MIN_STACK=268435456 $(LEAN) check --from-export="$$export_file" --paranoid $$sandbox_flag; \
+	done
 
 .PHONY: proof.kernel
 proof.kernel: | $(KERNEL_READY) proof.build ## Show which Lean commit the checks run on for KERNEL.

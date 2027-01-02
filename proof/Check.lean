@@ -596,6 +596,11 @@ run_cmd do
   for (n, d) in env.constants do
     let m := moduleOf env n
     unless m == `Generated || (`AuthzProof).isPrefixOf m do continue
+    if let some impl := Compiler.getImplementedBy? env n then
+      unless (`ctorIdx).isSuffixOf n do
+        throwError "unexpected @[implemented_by {impl}] on {n}"
+    if isExtern env n then
+      throwError "unexpected @[extern] on {n}"
     for a in ← collectAxioms n do
       unless foundation a do throwError "unexpected axiom {a} in {n}"
     inspected := inspected + 1

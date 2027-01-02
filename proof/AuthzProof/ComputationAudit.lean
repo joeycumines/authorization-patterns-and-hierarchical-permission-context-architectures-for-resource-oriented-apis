@@ -25,6 +25,19 @@ def inspectComputations (roots : Array Name) : MetaM Unit := do
     seen := seen.insert n
     let some d := env.find? n | throwError "missing declaration {n}"
     if d.isUnsafe then throwError "unsafe dependency {n} reached from {path.reverse}"
+    if let some impl := Compiler.getImplementedBy? env n then
+      let m := match env.getModuleIdxFor? n with
+        | some i => env.header.moduleNames[i.toNat]!
+        | none => .anonymous
+      if m == `Generated || (`AuthzProof).isPrefixOf m || (`Replay).isPrefixOf m then
+        unless (`ctorIdx).isSuffixOf n do
+          throwError "@[implemented_by {impl}] dependency {n} reached from {path.reverse}"
+    if isExtern env n then
+      let m := match env.getModuleIdxFor? n with
+        | some i => env.header.moduleNames[i.toNat]!
+        | none => .anonymous
+      if m == `Generated || (`AuthzProof).isPrefixOf m || (`Replay).isPrefixOf m then
+        throwError "@[extern] dependency {n} reached from {path.reverse}"
     if ← isProp d.type then continue
     if (`Aeneas.Bounded).isPrefixOf n && !n.isInternal then
       models := models.insert n

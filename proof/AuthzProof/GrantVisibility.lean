@@ -86,6 +86,12 @@ theorem visible_prefixes {p} (valid : ScopeNames p) (c : descriptor.Catalog) (wh
       i.val + fuel = UScalarTy.Usize.size →
       ∃ visible, iterate (body p c who scope) fuel (seen,i) = .ok visible ∧
         ∀ m, m ∈ visible.val ↔ Covers m scope ∧ Nameable p c who m by
+    have hroot : name.Name.root = .ok root := rfl
+    have hpush : alloc.vec.Vec.push (alloc.vec.Vec.new name.Name) root = .ok initial := by
+      rw [alloc.vec.Vec.push_of_lt _ _ (by change 0 + 1 < UScalarTy.Usize.size; decide)]
+      rfl
+    unfold policy.expand.Policy.visible_prefixes
+    rw [hroot, bind_ok, hpush, bind_ok]
     have scan (i : Std.Usize) (one : i.val = 1) :
         ∃ visible, policy.expand.Policy.visible_prefixes_loop p c who scope initial i = .ok visible ∧
           ∀ m, m ∈ visible.val ↔ Covers m scope ∧ Nameable p c who m :=

@@ -639,6 +639,48 @@ theorem settle (raw t : Slice Std.U8) (short : raw.val.length < 2 ^ 40) (text : 
     rw [← means, agree.whole text.tail]
     simp [Primitives.uscalar_eq_iff]
 
+private def limitC1 : Bytes := [⟨49, by decide⟩, ⟨55, by decide⟩, ⟨57, by decide⟩, ⟨55, by decide⟩, ⟨54, by decide⟩, ⟨57, by decide⟩, ⟨51, by decide⟩, ⟨49, by decide⟩, ⟨51, by decide⟩, ⟨52, by decide⟩, ⟨56, by decide⟩, ⟨54, by decide⟩, ⟨50, by decide⟩, ⟨51, by decide⟩, ⟨49, by decide⟩, ⟨53, by decide⟩, ⟨56, by decide⟩, ⟨48, by decide⟩, ⟨55, by decide⟩, ⟨57, by decide⟩, ⟨51, by decide⟩, ⟨55, by decide⟩, ⟨50, by decide⟩, ⟨56, by decide⟩, ⟨57, by decide⟩, ⟨55, by decide⟩, ⟨49, by decide⟩, ⟨52, by decide⟩, ⟨48, by decide⟩, ⟨53, by decide⟩, ⟨51, by decide⟩, ⟨48, by decide⟩, ⟨51, by decide⟩, ⟨52, by decide⟩, ⟨49, by decide⟩, ⟨53, by decide⟩, ⟨48, by decide⟩, ⟨55, by decide⟩, ⟨57, by decide⟩, ⟨57, by decide⟩, ⟨51, by decide⟩, ⟨52, by decide⟩, ⟨49, by decide⟩, ⟨51, by decide⟩, ⟨50, by decide⟩, ⟨55, by decide⟩, ⟨49, by decide⟩, ⟨48, by decide⟩, ⟨48, by decide⟩, ⟨51, by decide⟩, ⟨55, by decide⟩, ⟨56, by decide⟩, ⟨50, by decide⟩, ⟨54, by decide⟩, ⟨57, by decide⟩, ⟨51, by decide⟩, ⟨54, by decide⟩, ⟨49, by decide⟩, ⟨55, by decide⟩, ⟨51, by decide⟩, ⟨55, by decide⟩, ⟨55, by decide⟩, ⟨56, by decide⟩, ⟨57, by decide⟩, ⟨56, by decide⟩, ⟨48, by decide⟩, ⟨52, by decide⟩, ⟨52, by decide⟩, ⟨52, by decide⟩, ⟨57, by decide⟩, ⟨54, by decide⟩, ⟨56, by decide⟩, ⟨50, by decide⟩, ⟨57, by decide⟩, ⟨50, by decide⟩, ⟨55, by decide⟩, ⟨54, by decide⟩, ⟨52, by decide⟩, ⟨55, by decide⟩, ⟨53, by decide⟩]
+private def limitC2 : Bytes := [⟨48, by decide⟩, ⟨57, by decide⟩, ⟨52, by decide⟩, ⟨54, by decide⟩, ⟨54, by decide⟩, ⟨52, by decide⟩, ⟨57, by decide⟩, ⟨48, by decide⟩, ⟨49, by decide⟩, ⟨55, by decide⟩, ⟨57, by decide⟩, ⟨55, by decide⟩, ⟨55, by decide⟩, ⟨53, by decide⟩, ⟨56, by decide⟩, ⟨55, by decide⟩, ⟨50, by decide⟩, ⟨48, by decide⟩, ⟨55, by decide⟩, ⟨48, by decide⟩, ⟨57, by decide⟩, ⟨54, by decide⟩, ⟨51, by decide⟩, ⟨51, by decide⟩, ⟨48, by decide⟩, ⟨50, by decide⟩, ⟨56, by decide⟩, ⟨54, by decide⟩, ⟨52, by decide⟩, ⟨49, by decide⟩, ⟨54, by decide⟩, ⟨54, by decide⟩, ⟨57, by decide⟩, ⟨50, by decide⟩, ⟨56, by decide⟩, ⟨56, by decide⟩, ⟨55, by decide⟩, ⟨57, by decide⟩, ⟨49, by decide⟩, ⟨48, by decide⟩, ⟨57, by decide⟩, ⟨52, by decide⟩, ⟨54, by decide⟩, ⟨53, by decide⟩, ⟨53, by decide⟩, ⟨53, by decide⟩, ⟨53, by decide⟩, ⟨52, by decide⟩, ⟨55, by decide⟩, ⟨56, by decide⟩, ⟨53, by decide⟩, ⟨49, by decide⟩, ⟨57, by decide⟩, ⟨52, by decide⟩, ⟨48, by decide⟩, ⟨52, by decide⟩, ⟨48, by decide⟩, ⟨50, by decide⟩, ⟨54, by decide⟩, ⟨51, by decide⟩, ⟨48, by decide⟩, ⟨54, by decide⟩, ⟨53, by decide⟩, ⟨55, by decide⟩, ⟨52, by decide⟩, ⟨56, by decide⟩, ⟨56, by decide⟩, ⟨54, by decide⟩, ⟨55, by decide⟩, ⟨49, by decide⟩, ⟨53, by decide⟩, ⟨48, by decide⟩, ⟨53, by decide⟩, ⟨56, by decide⟩, ⟨50, by decide⟩, ⟨48, by decide⟩, ⟨54, by decide⟩, ⟨56, by decide⟩, ⟨49, by decide⟩, ⟨57, by decide⟩]
+private def limitC3 : Bytes := [⟨48, by decide⟩, ⟨56, by decide⟩, ⟨57, by decide⟩, ⟨48, by decide⟩, ⟨50, by decide⟩, ⟨48, by decide⟩, ⟨48, by decide⟩, ⟨48, by decide⟩, ⟨55, by decide⟩, ⟨48, by decide⟩, ⟨56, by decide⟩, ⟨51, by decide⟩, ⟨56, by decide⟩, ⟨51, by decide⟩, ⟨54, by decide⟩, ⟨55, by decide⟩, ⟨54, by decide⟩, ⟨50, by decide⟩, ⟨55, by decide⟩, ⟨51, by decide⟩, ⟨56, by decide⟩, ⟨53, by decide⟩, ⟨52, by decide⟩, ⟨56, by decide⟩, ⟨52, by decide⟩, ⟨53, by decide⟩, ⟨56, by decide⟩, ⟨49, by decide⟩, ⟨55, by decide⟩, ⟨55, by decide⟩, ⟨49, by decide⟩, ⟨49, by decide⟩, ⟨53, by decide⟩, ⟨51, by decide⟩, ⟨49, by decide⟩, ⟨55, by decide⟩, ⟨54, by decide⟩, ⟨52, by decide⟩, ⟨52, by decide⟩, ⟨55, by decide⟩, ⟨53, by decide⟩, ⟨55, by decide⟩, ⟨51, by decide⟩, ⟨48, by decide⟩, ⟨50, by decide⟩, ⟨55, by decide⟩, ⟨48, by decide⟩, ⟨48, by decide⟩, ⟨54, by decide⟩, ⟨57, by decide⟩, ⟨56, by decide⟩, ⟨53, by decide⟩, ⟨53, by decide⟩, ⟨53, by decide⟩, ⟨55, by decide⟩, ⟨49, by decide⟩, ⟨51, by decide⟩, ⟨54, by decide⟩, ⟨54, by decide⟩, ⟨57, by decide⟩, ⟨53, by decide⟩, ⟨57, by decide⟩, ⟨54, by decide⟩, ⟨50, by decide⟩, ⟨50, by decide⟩, ⟨56, by decide⟩, ⟨52, by decide⟩, ⟨50, by decide⟩, ⟨57, by decide⟩, ⟨49, by decide⟩, ⟨52, by decide⟩, ⟨56, by decide⟩, ⟨49, by decide⟩, ⟨57, by decide⟩, ⟨56, by decide⟩, ⟨54, by decide⟩, ⟨48, by decide⟩, ⟨56, by decide⟩, ⟨51, by decide⟩, ⟨52, by decide⟩]
+private def limitC4 : Bytes := [⟨57, by decide⟩, ⟨51, by decide⟩, ⟨54, by decide⟩, ⟨52, by decide⟩, ⟨55, by decide⟩, ⟨53, by decide⟩, ⟨50, by decide⟩, ⟨57, by decide⟩, ⟨50, by decide⟩, ⟨55, by decide⟩, ⟨49, by decide⟩, ⟨57, by decide⟩, ⟨48, by decide⟩, ⟨55, by decide⟩, ⟨52, by decide⟩, ⟨49, by decide⟩, ⟨54, by decide⟩, ⟨56, by decide⟩, ⟨52, by decide⟩, ⟨52, by decide⟩, ⟨52, by decide⟩, ⟨51, by decide⟩, ⟨54, by decide⟩, ⟨53, by decide⟩, ⟨53, by decide⟩, ⟨49, by decide⟩, ⟨48, by decide⟩, ⟨55, by decide⟩, ⟨48, by decide⟩, ⟨52, by decide⟩, ⟨51, by decide⟩, ⟨52, by decide⟩, ⟨50, by decide⟩, ⟨55, by decide⟩, ⟨49, by decide⟩, ⟨49, by decide⟩, ⟨53, by decide⟩, ⟨53, by decide⟩, ⟨57, by decide⟩, ⟨54, by decide⟩, ⟨57, by decide⟩, ⟨57, by decide⟩, ⟨53, by decide⟩, ⟨48, by decide⟩, ⟨56, by decide⟩, ⟨48, by decide⟩, ⟨57, by decide⟩, ⟨51, by decide⟩, ⟨48, by decide⟩, ⟨52, by decide⟩, ⟨50, by decide⟩, ⟨56, by decide⟩, ⟨56, by decide⟩, ⟨48, by decide⟩, ⟨49, by decide⟩, ⟨55, by decide⟩, ⟨55, by decide⟩, ⟨57, by decide⟩, ⟨48, by decide⟩, ⟨52, by decide⟩, ⟨49, by decide⟩, ⟨55, by decide⟩, ⟨52, by decide⟩, ⟨52, by decide⟩, ⟨57, by decide⟩, ⟨55, by decide⟩, ⟨55, by decide⟩, ⟨57, by decide⟩, ⟨50, by decide⟩]
+
+private theorem digits_append {a b : Bytes} (ha : Digits a) (hb : Digits b) : Digits (a ++ b) :=
+  fun x m => (List.mem_append.mp m).elim (ha x) (hb x)
+
+private theorem limitC1_digits : Digits limitC1 := Digits.of_all (by decide +kernel)
+private theorem limitC2_digits : Digits limitC2 := Digits.of_all (by decide +kernel)
+private theorem limitC3_digits : Digits limitC3 := Digits.of_all (by decide +kernel)
+private theorem limitC4_digits : Digits limitC4 := Digits.of_all (by decide +kernel)
+
+private theorem limitC1_num : number limitC1 = 17976931348623158079372897140530341507993413271003782693617377898044496829276475 := by decide +kernel
+private theorem limitC2_num : number limitC2 = 09466490179775872070963302864166928879109465555478519404026306574886715058206819 := by decide +kernel
+private theorem limitC3_num : number limitC3 = 08902000708383676273854845817711531764475730270069855571366959622842914819860834 := by decide +kernel
+private theorem limitC4_num : number limitC4 = 936475292719074168444365510704342711559699508093042880177904174497792 := by decide +kernel
+
+private theorem limitC4_last : limitC4[68]? = some ⟨50, by decide⟩ := rfl
+
+private theorem limit_text_of_eq {t : Slice Std.U8}
+    (heq : t.val = ((limitC1 ++ limitC2) ++ limitC3) ++ limitC4) : LimitText t := by
+  have h1 : limitC1.length = 80 := rfl
+  have h2 : limitC2.length = 80 := rfl
+  have h3 : limitC3.length = 80 := rfl
+  have h4 : limitC4.length = 69 := rfl
+  have ht : t.val.length = 309 := by simp [heq, h1, h2, h3, h4]
+  have hd : Digits t.val := by
+    rw [heq]
+    exact digits_append (digits_append (digits_append limitC1_digits limitC2_digits) limitC3_digits) limitC4_digits
+  have hval : number t.val = limit := by
+    rw [heq, number_append, number_append, number_append, h2, h3, h4,
+      limitC1_num, limitC2_num, limitC3_num, limitC4_num]
+    decide +kernel
+  have hlast : t.val[308]? = some ⟨50, by decide⟩ := by
+    rw [heq, List.getElem?_append_right (by simp [h1, h2, h3])]
+    simpa [h1, h2, h3] using limitC4_last
+  refine ⟨hd, ht, hval, fun k h => ?_⟩
+  refine number_pos (b := ⟨50, by decide⟩) (List.mem_of_getElem? (i := 308 - k) ?_) (by decide)
+  rw [List.getElem?_drop, Nat.add_sub_cancel' (by omega)]
+  exact hlast
+
 set_option maxHeartbeats 8000000 in
 set_option maxRecDepth 20000 in
 /-- A number is refused exactly when it is too large for a double. -/
@@ -648,14 +690,7 @@ theorem overflows_exact (raw : Slice Std.U8) :
   refine total_iff.mpr fun short => total (P := True) ?_ trivial
   unfold request.json.json_number_overflows_double
   generalize literal : Array.to_slice (Array.make (⟨309, by decide⟩ : Std.Usize) _ _) = t
-  have digits : Digits t.val := by subst literal; exact Digits.of_all (by decide +kernel)
-  have length : t.val.length = 309 := by subst literal; exact Array.len _
-  have value : number t.val = limit := by subst literal; decide +kernel
-  have last : t.val[308]? = some ⟨50, by decide⟩ := by subst literal; rfl
-  have text : LimitText t := ⟨digits, length, value, fun k h => by
-    refine number_pos (b := ⟨50, by decide⟩) (List.mem_of_getElem? (i := 308 - k) ?_) (by decide)
-    rw [List.getElem?_drop, Nat.add_sub_cancel' (by omega)]
-    exact last⟩
+  have text : LimitText t := limit_text_of_eq (by subst literal; rfl)
   clear literal
   have small : t.val.length < 2 ^ 40 := by rw [text.length]; decide
   refine @cut _ _ _ _ _ (fun b => b = true ↔ raw.val = []) (by unfold core.slice.Slice.is_empty; steps) fun b empty => ?_
