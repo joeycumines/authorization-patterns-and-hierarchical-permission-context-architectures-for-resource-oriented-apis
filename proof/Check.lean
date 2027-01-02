@@ -557,6 +557,7 @@ import all AuthzProof.ImportOrder
 import all AuthzProof.Lifetime
 import all AuthzProof.MetamodelNames
 import all AuthzProof.NameTables
+import all AuthzProof.PhasedBatch
 import all AuthzProof.PublicViews
 import all AuthzProof.RuleSites
 import all AuthzProof.Table
