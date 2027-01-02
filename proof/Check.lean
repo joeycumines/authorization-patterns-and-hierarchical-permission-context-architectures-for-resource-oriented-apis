@@ -567,6 +567,7 @@ import all AuthzProof.Visibility
 import all AuthzProof.Chain
 import all AuthzProof.RunTally
 import all AuthzProof.DisclosureUnlisted
+import all AuthzProof.DisclosureUnshown
 
 /-!
 This command inspects declarations, never evaluates a Rust call. Check types
